@@ -1,0 +1,22 @@
+# ICP 代码风格（clang-format 18+）
+# 与 docs/design-v1.md §9 工程约定一致：类型 PascalCase、函数 camelCase、成员 m_ 前缀
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++17
+
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ColumnLimit: 100
+AccessModifierOffset: -4
+BreakBeforeBraces: Allman
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+PointerAlignment: Left
+ReferenceAlignment: Left
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
+SpaceAfterCStyleCast: true
+AlignAfterOpenBracket: Align
+BinPackArguments: true
+BinPackParameters: true

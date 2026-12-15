@@ -1,0 +1,8 @@
+# 行尾与文本属性策略
+#   本工程为 Windows 项目：我们的源码统一 CRLF
+#   legacy/ 下的历史源码必须保持原样（可能是 GBK 编码、混合行尾），
+#   因此标记为 -text，禁止 git 做任何行尾规范化或差异文本处理。
+* text=auto eol=crlf
+
+legacy/** -text
+third_party/** linguist-vendored

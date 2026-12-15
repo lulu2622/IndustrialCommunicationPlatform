@@ -1,0 +1,33 @@
+# ---- 构建产物（不入库）----
+/build/
+/out/
+.vs/
+/.cache/
+CMakeUserPresets.json
+*.vcxproj.user
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.lib
+*.exe
+*.dll
+*.tlog
+*.log
+x64/
+Release/
+Debug/
+ipch/
+
+# ---- 注意：legacy/ 下的历史源码保持原样留档 ----
+#   * 不排除 *.vcxproj / *.sln，让历史工程定义进入版本历史作为演进证据
+#   * 其编译产物（x64/ 下的 obj/pdb/exe/tlog）已被上面的模式排除
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/

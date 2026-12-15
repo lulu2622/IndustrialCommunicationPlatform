@@ -1,0 +1,19 @@
+root = true
+
+# 全项目统一：UTF-8 无 BOM、CRLF（Windows 工程）
+[*]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{md,json,yml,yaml}]
+indent_size = 2
+
+[*.{bat,cmd}]
+end_of_line = crlf
+
+[*.py]
+indent_size = 4
