@@ -1,9 +1,10 @@
 @echo off
 rem ===========================================================================
-rem  ICP 一键测试脚本（P0）
-rem  用法：scripts\run_tests.bat
-rem  行为：定位 CMake -> configure -> build(debug) -> ctest(debug)
-rem  注意：后续阶段会在此处追加 pytest（tests/python）
+rem  ICP one-click test script (P0)
+rem  Usage: scripts\run_tests.bat
+rem  Steps: locate CMake -> configure -> build(debug) -> ctest(debug)
+rem  Later stages will append pytest (tests/python) here.
+rem  NOTE: keep this file ASCII-only (cmd.exe reads it with the OEM code page).
 rem ===========================================================================
 setlocal
 pushd "%~dp0.."

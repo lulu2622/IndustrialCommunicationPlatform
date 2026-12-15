@@ -1,13 +1,15 @@
 @echo off
 rem ===========================================================================
-rem  ICP 一键构建脚本（P0）
-rem  用法：scripts\build.bat
-rem  行为：定位 CMake -> configure(vs2022) -> build(debug)
+rem  ICP one-click build script (P0)
+rem  Usage: scripts\build.bat
+rem  Steps: locate CMake -> configure(vs2022) -> build(debug)
+rem  NOTE: keep this file ASCII-only. cmd.exe reads it with the OEM code page,
+rem        so non-ASCII comments get mangled and may be executed as commands.
 rem ===========================================================================
 setlocal
 pushd "%~dp0.."
 
-rem ---- 定位 CMake：优先 PATH，其次 Visual Studio 2022 内置 ----------------
+rem ---- Locate CMake: PATH first, then Visual Studio 2022 built-in ----------
 set "CMAKE_EXE=cmake"
 where cmake >nul 2>nul
 if errorlevel 1 set "CMAKE_EXE="
