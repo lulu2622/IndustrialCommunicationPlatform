@@ -669,3 +669,107 @@ TEST_CASE("TcpServer: 反复 start/stop 不泄漏线程与句柄", "[net][server
     REQUIRE(icp::test::processHandleCount() <= baseline + 8);  // 每轮 1 listen + 2 conn
     REQUIRE(server.totalAccepted() == static_cast<std::size_t>(cycles) * 2);
 }
+
+TEST_CASE("TcpServer: 达到 maxFramesPerRecv 上限后剩余完整帧仍会处理", "[net][server]")
+{
+    WinsockSession session;
+    REQUIRE(session.valid());
+
+    // 单轮只允许切 2 帧；客户端一次发 6 帧后**不再发送任何数据**。
+    FixedFrameHandler handler(4);
+    TcpServerConfig config = makeConfig();
+    config.maxFramesPerRecv = 2;
+    TcpServer server(handler, config);
+    REQUIRE(server.start() == NetError::Ok);
+
+    icp::net::SocketHandle client = icp::test::connectTo(server.boundPort());
+    REQUIRE(client.valid());
+
+    const std::vector<std::uint8_t> payload = makeBytes(24, 3);  // 6 个 4 字节帧
+    REQUIRE(icp::test::sendAll(static_cast<SOCKET>(client.get()), payload));
+
+    // 不在客户端做任何追加发送：能否切完全部帧完全取决于服务端自己继续处理缓冲。
+    std::vector<std::uint8_t> echo;
+    REQUIRE(icp::test::receiveUpTo(static_cast<SOCKET>(client.get()), 24, echo) == 24);
+    REQUIRE(echo == payload);
+    REQUIRE(icp::test::waitFor([&handler] { return handler.frames_.load() == 6; }, 2000));
+    REQUIRE(handler.frames_.load() == 6);
+
+    server.stop();
+}
+
+/// maxBufferedBytes 可开关地抛异常：验证"上限查询抛异常"也只杀当前连接。
+class ThrowingMaxBufferedHandler : public FrameHandler
+{
+public:
+    bool tryExtractFrame(std::vector<std::uint8_t>& buffer,
+                         std::vector<std::uint8_t>& frame) override
+    {
+        if (buffer.empty())
+        {
+            return false;
+        }
+        frame.assign(buffer.begin(), buffer.begin() + 1);
+        buffer.erase(buffer.begin());
+        return true;
+    }
+
+    void onFrame(TcpConnection& connection, const std::vector<std::uint8_t>& frame) override
+    {
+        (void)connection.send(frame);
+    }
+
+    void onDisconnected(TcpConnection& connection, NetError reason) override
+    {
+        (void)connection;
+        lastReason_.store(reason);
+        disconnected_.fetch_add(1);
+    }
+
+    std::size_t maxBufferedBytes() const override
+    {
+        if (throwEnabled_.load())
+        {
+            throw std::runtime_error("maxBufferedBytes 故意抛异常");
+        }
+        return 4096;
+    }
+
+    std::atomic<bool> throwEnabled_{true};
+    std::atomic<int> disconnected_{0};
+    std::atomic<NetError> lastReason_{NetError::Ok};
+};
+
+TEST_CASE("TcpServer: maxBufferedBytes 抛异常只关闭当前连接", "[net][server]")
+{
+    WinsockSession session;
+    REQUIRE(session.valid());
+
+    ThrowingMaxBufferedHandler handler;
+    LogCollector logs;
+    TcpServerConfig config = makeConfig();
+    config.logSink = logs.sink();
+    TcpServer server(handler, config);
+    REQUIRE(server.start() == NetError::Ok);
+
+    {
+        icp::net::SocketHandle first = icp::test::connectTo(server.boundPort());
+        REQUIRE(first.valid());
+        // 会话开始处就会查询上限并抛异常，服务端必须自行关闭该连接。
+        REQUIRE(icp::test::waitFor([&handler] { return handler.disconnected_.load() >= 1; }, 2000));
+        REQUIRE(handler.lastReason_.load() == NetError::SystemError);
+    }
+
+    // 异常被吞在会话线程里：服务端仍在运行，且计数正确。
+    REQUIRE(server.state() == ServerState::Running);
+    REQUIRE(server.lastError() == NetError::Ok);
+    REQUIRE(logs.countLevel(NetLogLevel::Error) >= 1);
+
+    // 关掉抛异常后，新连接必须能正常收发，说明前一个连接的异常没有污染服务端。
+    handler.throwEnabled_.store(false);
+    const std::vector<std::uint8_t> payload = makeBytes(16, 9);
+    REQUIRE(roundTrip(server.boundPort(), payload) == payload);
+    REQUIRE(server.state() == ServerState::Running);
+
+    server.stop();
+}
