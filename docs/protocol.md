@@ -1,7 +1,7 @@
 # ICP 寄存器映射（P1 定稿）
 
 > **本文档的定位**：它是 `docs/design-v1.md` 第 2.1–2.6 节的整理、索引与对照表，**不是新的设计源**。
-> 任何与设计基线冲突之处，一律以 `design-v1.md`（v1.0，2026-12-15 定稿）为准。
+> 任何与设计基线冲突之处，一律以 `design-v1.md`（**v1.1**，2026-12-16 修订；v1.0 定稿于 2026-12-15）为准。
 > 本文档不新增寄存器、不扩展协议功能、不修改任何参数。
 > 对应实现：`include/device/RegisterMap.h`、`include/device/Device.h`、`include/device/DeviceManager.*`、`include/device/DeviceSimulator.*`（P1）。
 
@@ -40,7 +40,7 @@
 
 | 项 | 规则 |
 |---|---|
-| int16 | 二进制补码。示例：`raw = -253` → `-25.3℃`（scale 10） |
+| int16 | 按**二进制补码位模式**编码与解码。示例：`raw = -253` → `-25.3℃`（scale 10）。**实现不得依赖"超范围 `uint16_t` → `int16_t` 强制转换"这一实现定义行为**（v1.1 修订） |
 | uint16 | 原值直传，**仅用于运行状态字** |
 | 物理值 → raw | `raw = llround(value * scale)`；超出物理范围则 clamp，并以 `clamped` 标记告知上层 |
 | raw → 物理值 | `value = raw / scale` |
@@ -146,7 +146,7 @@ P1 阶段的 `RegisterMap` 只负责返回 `RegError`（`Ok / OutOfBounds / Read
 |---|---|---|---|---|
 | 显示地址基准 | §2.1：40001 / 30001 + offset | 同 | `kHoldingDisplayBase=40001`、`kInputDisplayBase=30001` | 一致 |
 | 表容量 | §2.3：各 64，0–5 定义，6–63 为 0 | 同 | `kRegisterCount=64`，构造时清零 | 一致 |
-| int16 补码 | §2.2：`-253 → -25.3℃` | 同 | 补码往返单测通过 | 一致 |
+| int16 补码 | §2.2（v1.1）：按补码位模式编解码，禁止依赖实现定义强转；`-253 → -25.3℃` | 同 | `toInt16`/`toRaw` 显式走 int32 ±0x10000；极值 `0x8000/0xFFFF/0x7FFF` 与 -32768..32767 全范围往返通过 | 一致 |
 | float32 字序 | §2.2：ABCD 高字在前，CDAB 可选 | 同 | 两种字序各 1000 组随机位模式往返通过 | 一致 |
 | 大端 | §2.1：先发高字节 | 同 | 编码按大端组字 | 一致 |
 | Input 只读 | §2.1：写请求回 02 | 同 | `writeRaw(Input)` 返回 `ReadOnlyArea` | 一致（02 映射属 P3） |
