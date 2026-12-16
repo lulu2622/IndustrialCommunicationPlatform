@@ -291,6 +291,7 @@
 | 失败项 | 无 |
 | 已知无害提示 | Release 直跑时 Catch2 会输出 `Unexpected SEH unhandled exception filter on disengage`（规格 §1.2 记录的 v3.5.2 Windows 已知提示，不影响退出码与结果，ctest 默认不显示） |
 | 结论 | **Debug 与 Release 双配置一致全绿**，P1 正式标记完成 |
+| test preset 补齐（同日，用户批准） | 当时 test preset 只有 `debug`，Release 用 `ctest -C Release` 代替。经用户批准在 `CMakePresets.json` 的 `testPresets` 中**新增 `release`**（`configurePreset` 仍为 `vs2022`、`configuration` 为 `Release`、`outputOnFailure` 与 debug 相同），**未修改 `debug` 预设**。验证：`cmake --list-presets` / `=build` / `=test` 三类均正确列出；`ctest --preset release` **1/1 通过（1.37 s）**；`ctest --preset debug` 回归 **1/1 通过（1.70 s）**；Release 直跑仍 **47 用例 / 7742 断言全通过**。提交 `chore(cmake): add release test preset` |
 
 **当前 CMake / CTest 命令口径（后续阶段沿用）**
 
@@ -300,9 +301,11 @@ $ctest = 'E:\APP\VS2022\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\c
 cd D:\chnjiaoronghe-proj\IndustrialCommunicationPlatform
 & $cmake --preset vs2022                 # 唯一的 configure preset，Debug/Release 共用
 & $cmake --build --preset debug          # 或 --preset release
-& $ctest --preset debug                  # Debug 有 test preset
-& $ctest --test-dir build/vs2022 -C Release --output-on-failure   # Release 无 test preset，用 -C
+& $ctest --preset debug                  # Debug
+& $ctest --preset release                # Release（2026-12-16 补齐 test preset 后可用）
 ```
+
+> Debug 与 Release 两种配置均已实测：configure `vs2022`（多配置生成器，一份配置服务两种配置）、build `debug`/`release`、test `debug`/`release`，四条链路全部可用。
 
 ---
 
@@ -331,7 +334,7 @@ P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` �
 | 5 | Catch2 在 `-V` 详细模式下会打印 `Unexpected SEH unhandled exception filter on disengage`（v3.5.2 在 Windows 的已知无害提示；默认 ctest 输出不显示） | 保持现状，P8 写入 `known_limits.md` |
 | 6 | **clamp 时的 WARN 日志**：基线 §2.2 要求"超出物理范围则 clamp 并记 WARN"；P1 无日志设施 | **延后到 P4 接入 `LogService`**（用户 2026-12-16 决定）。P1 期间以 `WriteResult{clamped, requested, applied}` 表达截断并可被测试断言；**基线中的 WARN 要求保留不删** |
 | 7 | **Holding 0「当前值」默认值**：基线 §2.4–2.6 表格只给了上/下限默认，未列当前值 | **暂不修改基线**（用户 2026-12-16 决定）。25.0℃ / 1.250MPa / 60.0%RH 继续作为 `PresetProfile` 的初始值并保留对应测试；来源为 **P1 任务书**，`docs/protocol.md` 不将其写入寄存器映射规范 |
-| 8 | **P1 此前只验证了 Debug 配置**，Release 从未运行 | **已解决（2026-12-16）**：Release 编译 + `ctest -C Release` 全绿，47 用例 / 7742 断言与 Debug 逐项一致、零警告。附带发现：`CMakePresets.json` 只有 `release` build preset，**没有 `release` test preset**，当前用 `ctest -C Release` 代替；是否补一个 test preset 待用户决定，未擅自添加 |
+| 8 | **P1 此前只验证了 Debug 配置**，Release 从未运行 | **已解决（2026-12-16）**：Release 编译 + 测试全绿，47 用例 / 7742 断言与 Debug 逐项一致、零警告。附带发现 `CMakePresets.json` 只有 `release` build preset、**没有 `release` test preset**，已按用户批准补上该 test preset（`chore(cmake): add release test preset`），现 `ctest --preset release` 可直接使用 |
 
 ---
 
@@ -348,4 +351,5 @@ P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` �
 | 2026-12-16 | P1 验收 | 执行任务书第八节 / §6.1 整体验收：目录对应、CMake 源文件齐全、C++17、`icp_core` 无 Windows/Winsock/Qt 头（0 命中）、零警告、46 用例 ≥15 全通过、UTF-8 无 BOM；§6.1 第 1.8 项的异常码 02 映射明确划归 P3。**P1 完成，未进入 P2** |
 | 2026-12-16 | P1 文档收尾 | 新增 `docs/protocol.md`（寄存器映射正式文档）：严格依 §2.1–2.6 整理，机械比对 21 行 × 9 列共 189 个单元格与基线逐字一致；显示地址与 0-based offset 单列成节；异常码标注归 P3 映射；未改动 `design-v1.md`。`PROGRESS.md` 同步记录 |
 | 2026-12-16 | 基线 v1.1 | 经用户批准修改 `design-v1.md` §2.2 的 int16 一行：改为"按二进制补码位模式编解码、禁止依赖超范围 uint16→int16 强转"的语义描述，并在文末新增「附：修订记录」；其余章节逐字未动。补 `int16 全范围边界编解码` 单测（极值 + -32768..32767 逐个往返）；实测 `[register]` 19 用例 / 7427 断言，全量 47 用例 / 7742 断言，ctest 1/1 通过、零警告。`protocol.md` 的编码规则与核对表同步更新；clamp WARN 日志延后 P4、Holding 0 默认值不改基线，均记入遗留问题 |
+| 2026-12-16 | 测试预设补齐 | 经用户批准在 `CMakePresets.json` 的 `testPresets` 新增 `release`（`configurePreset: vs2022`、`configuration: Release`、`outputOnFailure: true`），`debug` 预设与所有 build/configure 预设**未改动**。`cmake --list-presets` / `=build` / `=test` 均正确列出；`ctest --preset release` 1/1 通过（1.37 s）、`ctest --preset debug` 回归 1/1 通过（1.70 s）、Release 直跑 47 用例 / 7742 断言全通过。提交 `chore(cmake): add release test preset` |
 | 2026-12-16 | P1 Release 验证 + P1 收尾 | 按用户指令在进入 P2 前补做 Release 验证：确认预设现状（1 个多配置 configure preset `vs2022`、build `debug`/`release`、test 仅 `debug`，**无 release test preset**，未擅自新增）；`cmake --preset vs2022` → `cmake --build --preset release --clean-first` 全量重编 **零警告** → `ctest -C Release` **1/1 通过（1.45 s）**，Release 直跑 **47 用例 / 7742 断言全通过**，六组标签断言数与 Debug 逐项一致，无失败项；未改动任何核心逻辑与测试。**P1 正式标记完成，未进入 P2**。本文件新增「P1 Release 配置验证」小节、CMake/CTest 命令口径、遗留 #8 |
