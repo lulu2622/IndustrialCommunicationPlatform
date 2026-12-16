@@ -11,7 +11,7 @@
 | 项 | 值 |
 |---|---|
 | 项目名 | 工业设备多协议通信仿真与自动化测试平台（ICP） |
-| 当前阶段 | **P0 已完成（2026-12-15），下一阶段 P1 待开始** |
+| 当前阶段 | **P1 已完成（2026-12-16，4/4 批次全绿 + §6.1 验收通过）**，P2 待启动 |
 | 设计基线版本 | v1.0（2026-12-15 定稿） |
 | 工程根 | `D:\chnjiaoronghe-proj\IndustrialCommunicationPlatform` |
 | 备份 | `D:\chnjiaoronghe-proj\backup-20261215`（58 个文件，SHA256 全量校验通过） |
@@ -37,7 +37,7 @@
 | 阶段 | 周 | 状态 | 完成 | 交付物 | 验收结论 |
 |---|---|---|---|---|---|
 | **P0 环境与基座** | W1 上半 | **已完成** | 2026-12-15 | CMake 多 target 骨架、Git 仓库、Catch2 v3.5.2 内置、ctest 链路 | **通过**（见 P0 验收记录） |
-| P1 设备与寄存器模型 | W1 下半 | 待开始 | — | Device/RegisterMap/DeviceManager/Simulator + 单测 | — |
+| P1 设备与寄存器模型 | W1 下半 | **已完成（4/4）** | 2026-12-16 | RegisterMap ✅ Device ✅ DeviceManager ✅ DeviceSimulator ✅ | **通过**（见 P1 整体验收记录） |
 | P2 TCP 通信 | W2 | 待开始 | — | SocketHandle/WinsockGuard/TcpServer/TcpConnection/SessionManager/TcpClient | — |
 | P3 Modbus 协议 | W3 | 待开始 | — | Mbap/MbapParser/Pdu/PduCodec/Exception/ByteOrder + 单测 | — |
 | P4 服务整合 | W4 | 待开始 | — | ModbusSlaveService/DeviceService/LogService/icp_server_console | — |
@@ -91,17 +91,180 @@
 
 ---
 
-## 下一步：P1 任务清单（设备与寄存器模型）
+## P1 实际开发顺序与分批进度
 
-1. `include/device/Device.h` / `src/device/Device.cpp`：`unitId`、`DeviceType` 枚举、`RegisterMap` 成员；删除 Console I/O。
-2. `include/protocol/RegisterMap.h` / `src/protocol/RegisterMap.cpp`：`holding`/`input` 各 64 个 `uint16_t`；`readInt16`/`writeInt16`/`readFloat32`/`writeFloat32`（ABCD 与 CDAB 双字序）；物理值↔raw 的 `scale` 换算与 clamp；越界返回错误码（不抛异常）。
-3. `include/device/DeviceManager.h` / `src/device/DeviceManager.cpp`：`std::map<int, Device>` + `std::mutex` + `findByUnitId` + `snapshot()`。
-4. `include/device/DeviceSimulator.h` / `src/device/DeviceSimulator.cpp`：温度/压力/湿度波动生成（带范围约束）。
-5. `tests/cpp/test_device.cpp`、`test_register_map.cpp`、`test_byte_order.cpp`：对齐 design-v1.md §6.1 的 1.1–1.8，共 ≥15 用例。
-6. 新增 `docs/protocol.md`：寄存器映射正式文档（与 design-v1.md §2 一致）。
-7. 更新本文件阶段看板与变更记录。
+### 顺序调整（2026-12-16 与用户确认）
 
-P1 完成标志：`scripts\run_tests.bat` 全绿且用例数 ≥15，`icp_core` 在 `/WX` 下仍零警告。
+原任务书顺序为 Device → RegisterMap → DeviceManager → DeviceSimulator，但 Device 需要**组合一个 RegisterMap 成员**，RegisterMap 尚未存在时第一批无法独立编译。经用户确认，实际执行顺序改为：
+
+| 批次 | 模块 | 状态 |
+|---|---|---|
+| 第 1 批 | **RegisterMap** | ✅ 已完成并通过实测，提交 `5c92bd5` |
+| 第 2 批 | **Device** | ✅ 已完成并通过实测，提交 `3381666` |
+| 第 3 批 | **DeviceManager** | ✅ 已完成并通过实测，提交 `40496b7` |
+| 第 4 批 | **DeviceSimulator** | ✅ 已完成并通过实测，提交 `bc0e471` |
+| 第 5 批 | **整体集成验收（§6.1）** | ✅ 已完成，结论见下方「P1 整体验收记录」 |
+
+理由：RegisterMap 不依赖任何模块，可完整实现并测透；它先落地后，Device 的接口一次成型，避免"先做 Device、再回头改成员"的返工。
+
+**目录归属**：`RegisterMap` 放在 `include/device/` 与 `src/device/`（任务书规定）。`design-v1.md` 目录结构一节本就列在 `include/device/` 下，故**不需要修改设计基线**。
+
+### 第 1 批验收记录（RegisterMap，2026-12-16）
+
+| 项 | 内容 |
+|---|---|
+| 新增文件 | `include/device/RegisterMap.h`（193 行）、`src/device/RegisterMap.cpp`（453 行）、`tests/cpp/test_register_map.cpp`（672 行） |
+| 修改文件 | `CMakeLists.txt`：`icp_core` 源文件列表追加 `src/device/RegisterMap.cpp` |
+| configure | `cmake --preset vs2022` → 成功（Windows SDK 10.0.26100.0） |
+| build | `cmake --build --preset debug` → 成功，**零警告**（`icp_core` 在 `/WX` 下通过） |
+| ctest | `ctest --preset debug` → **1/1 通过**，`100% tests passed, 0 tests failed` |
+| 用例统计 | **19 个 TEST_CASE**（RegisterMap 18 + P0 smoke 1），**7403 条断言全部通过** |
+| 编码 | 4 个文件逐一检查：**UTF-8 无 BOM** |
+
+本批实现的行为约定（后续 Device/协议层必须遵守）：
+
+| 约定 | 具体规则 |
+|---|---|
+| 返回码 | `RegError{Ok, OutOfBounds, ReadOnlyArea, InvalidArgument}`；**只要寄存器被改动就返回 Ok**，clamp 用 `WriteResult::clamped` 表达 |
+| clamp 语义 | 写请求超物理范围 → clamp 后**照常落盘**，`clamped=true`、`requested≠applied`；P3 协议层据此映射异常码 03 |
+| Input 区 | 三种写入一律 `ReadOnlyArea`，内容不变；P3 映射异常码 02 |
+| 越界 | `offset >= 64` 或 `offset+count > 64` → `OutOfBounds`，批量读**不写出任何字节** |
+| int16 | 补码往返不依赖 `static_cast<int16_t>(uint16_t)`（该转换实现定义），改为显式减/加 0x10000 |
+| float32 | 双寄存器在**同一把锁内**读写；`offset=63` 直接 `OutOfBounds`；NaN/Inf 拒绝 |
+| 字序 | `ABCD` = offset+0 为高字；`CDAB` = offset+0 为低字；两种各 1000 组随机位模式往返通过 |
+
+### 第 2 批验收记录（Device，2026-12-16）
+
+| 项 | 内容 |
+|---|---|
+| 新增文件 | `include/device/Device.h`（116 行）、`src/device/Device.cpp`（128 行）、`tests/cpp/test_device.cpp`（251 行） |
+| 修改文件 | `CMakeLists.txt`：`icp_core` 追加 `src/device/Device.cpp` |
+| 实测 | 构建零警告；`ctest` 1/1 通过；全量 **27 用例 / 7515 断言**；其中 `[device]` **8 用例 / 112 断言**、`[register]` 18 用例 / 7399 断言 |
+| 编码 | 3 个文件 UTF-8 无 BOM |
+| Git | `3381666 feat(p1): implement Device ... (batch 2/4)`，已推送 |
+
+**Device 线程安全模型（三层，Device 自身零锁）**
+
+| 层 | 内容 | 同步手段 |
+|---|---|---|
+| 不可变元数据 | `deviceId` / `name` / `type` / `unitId` | 构造后 `const`，只读无需同步 |
+| 启用开关 | `enabled` | `std::atomic<bool>`，acquire/release |
+| 寄存器 | 整张 `RegisterMap` | 其内部 `std::mutex`，外部无绕过路径 |
+
+构造校验：`deviceId > 0`、`unitId ∈ [1,247]`、`name` 非空；非法时抛 `std::invalid_argument`（构造失败无法用返回值表达，且 Device 不可移动、无法用 `optional<Device>` 承载）。
+`static_assert` 级测试锁定"不可拷贝/不可移动"，防止后人加拷贝构造把寄存器表复制成两份。
+
+### DeviceManager 实现契约（第 3 批，按用户 5 条约束逐条落地）
+
+| 用户约束 | 落地方式 |
+|---|---|
+| 对外优先值快照 | 列表/UI 一律用 `DeviceSnapshot`（值语义：deviceId/name/type/unitId/enabled） |
+| shared_ptr 删除语义 | `removeDevice` 后对象仍存活至最后一个持有者释放；管理器不再可见，`findByUnitId` 返回 `nullptr`；文档与测试显式覆盖 |
+| shared_ptr ≠ 线程安全 | 读写安全由 `RegisterMap` 内部锁保证；`shared_ptr` 只保证对象不析构 |
+| Device 内部同步 | 沿用上述三层模型，**不新增第四层锁** |
+| 不长期持锁 | 管理器锁内只做 `map` 查找并拷出 `shared_ptr`，出锁后再访问设备 |
+
+### 第 3 批验收记录（DeviceManager，2026-12-16）
+
+| 项 | 内容 |
+|---|---|
+| 新增文件 | `include/device/DeviceManager.h`、`src/device/DeviceManager.cpp`、`tests/cpp/test_device_manager.cpp` |
+| 修改文件 | `CMakeLists.txt` 追加 `src/device/DeviceManager.cpp`；`RegisterMap.h/.cpp` 新增 `writeInputInternal`；`test_register_map.cpp` 为该接口补测试 |
+| 实测 | 构建零警告；`ctest` 1/1 通过；全量 **38 用例 / 7670 断言**；`[device-manager]` **11 用例 / 148 断言** |
+| 提交 | `40496b7 feat(p1): implement DeviceManager with preset factory and shared_ptr lifetime (batch 3/4)`，已推送 |
+
+**预设设备默认值（实测从寄存器读出的原始字）**
+
+| 设备 | H0 当前值 | H1 上限 | H2 下限 | H3 状态 | H4/H5 float32(ABCD) | Input0 镜像 |
+|---|---|---|---|---|---|---|
+| 温度 U1 | `0x00FA`（250→25.0℃） | `0x0320`（800→80.0） | `0xFF9C`（-100→-10.0） | 1 | `0x41C8`/`0x0000`（25.0f） | `0x00FA` |
+| 压力 U2 | `0x04E2`（1250→1.250MPa） | `0x1F40`（8000→8.000） | `0x0000`（0.000） | 1 | `0x3FA0`/`0x0000`（1.25f） | `0x04E2` |
+| 湿度 U3 | `0x0258`（600→60.0%RH） | `0x0384`（900→90.0） | `0x012C`（300→30.0） | 1 | `0x4270`/`0x0000`（60.0f） | `0x0258` |
+
+**本批的两处补充说明**
+
+1. **`RegisterMap::writeInputInternal`**：第 1 批把 Input 区做成完全只读，但预设初始化与模拟器都必须刷新 Input 偏移 0 的镜像。因此新增一个"设备侧专用"入口，`writeRaw(Input)` 仍然返回 `ReadOnlyArea` —— 协议侧的写拒绝语义零变化，测试用例同时验证了两条路径。
+2. **1..3 保留给预设**：`addDevice` 对 `unitId ≤ 3` 直接返回 `UnitIdReserved`，避免显式添加抢占预设地址后预设永远建不出来；`addPresetDevice` 内部走不加锁的 `insertUnlocked`，不受该限制。按用户决定，`allocateNextUnitId()` 本阶段**不实现**（避免空函数冒充功能），留作后续扩展。
+
+### 第 4 批验收记录（DeviceSimulator，2026-12-16）
+
+| 项 | 内容 |
+|---|---|
+| 新增文件 | `include/device/DeviceSimulator.h`（105 行）、`src/device/DeviceSimulator.cpp`（259 行）、`tests/cpp/test_device_simulator.cpp`（309 行） |
+| 修改文件 | `CMakeLists.txt` 追加 `src/device/DeviceSimulator.cpp`；`RegisterMap.h/.cpp` 新增 `writeInt16Mirrored` 与 `readRawPair` |
+| configure | `cmake --preset vs2022` → 成功 |
+| build | `cmake --build --preset debug` → 成功，**零警告**（`icp_core` 在 `/WX` 下通过） |
+| ctest | `ctest --preset debug` → **1/1 通过**，`100% tests passed`，1.99s |
+| 用例统计 | 全量 **46 用例 / 7721 断言**；`[simulator]` **8 用例 / 51 断言**；`[simulator]` 连续 5 次运行均全绿（无 flaky） |
+| 编码 | 本批 9 个源文件全部 **UTF-8 无 BOM** |
+| 提交 | `bc0e471 feat(p1): implement DeviceSimulator with bounded random walk and interruptible timer (batch 4/4)`，已推送 |
+
+**模拟器行为约定（设计基线 §1.4 的落地）**
+
+| 项 | 规则 |
+|---|---|
+| 波动模型 | 受限随机游走：`当前值 + uniform(-step, +step)`；越过量程按镜像反射 `2*边界 - 值`，最后再 `std::clamp` 兜底，保证数值连续且绝不越界 |
+| 默认步长 | 温度 ±0.5℃、压力 ±0.02MPa、湿度 ±1.0%RH；可经构造参数覆盖，校验条件为 `>0 且 ≤ 量程半宽` |
+| 刷新间隔 | 默认 500ms；构造传入非正数抛 `std::invalid_argument`；测试使用 20ms |
+| 停止机制 | `condition_variable::wait_for` + `stopRequested_` 谓词；`stop()` 置位后 `notify_all`，实测 500ms 周期下 `stop()` 耗时 **< 200ms**（不会被整轮刷新拖住） |
+| 线程生命周期 | 单工作线程，`start()` 创建 / `stop()` join，**禁止 detach**；析构函数兜底调用 `stop()` |
+| 幂等性 | 重复 `start()` 不建第二个线程；重复 `stop()` 空操作；停止后可再次启动；从未 start 时 `stop()` 安全 |
+| 一致性 | 主值与镜像由 `RegisterMap::writeInt16Mirrored` 在**同一次加锁**内写入；校验必须用 `readRawPair` 成对读 |
+| 范围与停用 | 三种设备的值始终在 `[-40,125]` / `[0,10]` / `[0,100]`；`enabled=false` 的设备不刷新 |
+
+**本批踩到并修掉的两处问题（值得记住）**
+
+1. **`writeInt16Mirrored` 为什么必须存在**：Holding 0 与 Input 0 若各自 `writeInt16`/`writeInputInternal`，两次加锁之间存在"主值已更新、镜像还是上一轮"的时间窗，违反"不能出现数据不一致"的验收要求。改为单锁内两写后消除该窗口。
+2. **测试侧必须成对读**：首轮实测 `[simulator]` 出现 `mirrorOk=false`，诊断后发现不是写入有问题（单设备实测 `holding=0x00FB input=0x00FB` 完全一致），而是测试用两次独立 `readRaw` 校验，写线程正好夹在两次读之间，读到"旧主值 + 新镜像"的伪不一致。为此新增 `RegisterMap::readRawPair`，在同一次加锁内取两区。
+3. 顺带修掉一处脆弱断言：重启后只比较"某一个点的值"会因随机游走数轮后回到原值而偶发失败，改为连续采样 10 次、只要出现过不同值即判定线程在刷新。
+
+### P1 整体验收记录（2026-12-16）
+
+工程级检查（任务书第八节 / design-v1 §6.1）：
+
+| 检查项 | 验证方式 | 结果 |
+|---|---|---|
+| 头文件与源文件一一对应 | `include/device/*.h` ↔ `src/device/*.cpp` 目录比对 | 4 ↔ 4 全对应（另有 `Version.h`/`Version.cpp`） |
+| CMakeLists 收录全部源文件 | 读 `CMakeLists.txt` | `icp_core` 5 个源文件：`Version.cpp`、`RegisterMap.cpp`、`Device.cpp`、`DeviceManager.cpp`、`DeviceSimulator.cpp`，无遗漏 |
+| 仍为 C++17 | `CMAKE_CXX_STANDARD 17` / `REQUIRED ON` / `EXTENSIONS OFF` | 是 |
+| `icp_core` 无 Windows / Winsock / Qt 头 | 在 `include/`、`src/` 全量 grep `windows.h` / `winsock2` / `QtCore` / `QWidget` / `#include <Q` | **0 命中** |
+| 编译警告 | `/W4` + `icp_core` 额外 `/WX` | **零警告**（`icp_core` 在 /WX 下通过） |
+| Catch2 用例数 ≥15 且全通过 | 全量运行 `tests_cpp.exe` | **46 用例 / 7721 断言全部通过** |
+| 新源码编码 | 逐文件读首 3 字节 | 9 个 device 源文件（含测试）**全部 UTF-8 无 BOM** |
+
+§6.1 的 1.1–1.8 逐条对照：
+
+| # | 标准 | 覆盖位置 | 结论 |
+|---|---|---|---|
+| 1.1 | UnitID 1/2/3 创建成功，重复 UnitID 被拒 | `test_device_manager` 预设工厂与唯一性用例 | 通过 |
+| 1.2 | raw 250 → 25.0℃，反向一致 | `test_register_map` int16 往返用例 | 通过 |
+| 1.3 | raw -253 → -25.3℃（补码正确） | `test_register_map` 负数用例（显式 ±0x10000 而非实现定义的强转） | 通过 |
+| 1.4 | 超范围写入 clamp + 返回错误码，无溢出 | `test_register_map` 越界写用例（`clamped=true`、`requested≠applied`） | 通过 |
+| 1.5 | float32 ABCD/CDAB 双向可逆 | `test_register_map` 两种字序各 1000 组随机位模式往返 | 通过 |
+| 1.6 | 8 线程 × 10 万次读写后数据一致 | `test_device_manager` 并发压测用例 | 通过 |
+| 1.7 | `40001→偏移 0`、`30001→Input 偏移 0` 代码与文档双向印证 | `displayAddress` / `offsetFromDisplayAddress` 双向换算用例 | 通过 |
+| 1.8 | 越界 `offset+count>64` 返回 02 | 批量读越界用例：返回 `RegError::OutOfBounds` 且**不写出任何字节** | P1 层通过；**异常码 02 的报文映射属 P3 职责**，本阶段不做 |
+
+**结论：P1 四模块全部交付、实测全绿、§6.1 八项在 P1 范围内全部满足。按用户指令到此为止，未进入 P2。**
+
+**P1 收尾待办（需用户确认后执行，未擅自进行）**
+
+1. `docs/protocol.md`（寄存器映射正式文档）是否在 P1 阶段产出，仍待确认；若产出，内容以 design-v1 §2.4–2.6 为准。
+2. 本文件与相关文档的更新作为**最后单独一条提交**（不 squash、不混入代码提交）。
+
+---
+
+## P1 任务清单（已全部完成，留档）
+
+1. ✅ `include/device/Device.h` / `src/device/Device.cpp`（第 2 批）：`unitId`、`DeviceType` 枚举、`RegisterMap` 成员；旧工程的原型 Device 未迁入（legacy 只读保留）。
+2. ✅ `include/device/RegisterMap.h` / `src/device/RegisterMap.cpp`（第 1 批）：`holding`/`input` 各 64 个 `uint16_t`；`readInt16`/`writeInt16`/`readFloat32`/`writeFloat32`（ABCD 与 CDAB 双字序）；物理值↔raw 的 `scale` 换算与 clamp；越界返回错误码（不抛异常）。路径由任务书的 `device/` 取代早期草稿的 `protocol/`，与设计基线目录结构一致。
+3. ✅ `include/device/DeviceManager.h` / `src/device/DeviceManager.cpp`（第 3 批）：`std::map<int, shared_ptr<Device>>` + 单锁保护容器 + `findByUnitId`/`findByDeviceId`/`getAllDevicesSnapshot`/`getDeviceCount` + 预设设备工厂（默认值注入）。
+4. ✅ `include/device/DeviceSimulator.h` / `src/device/DeviceSimulator.cpp`（第 4 批）：温度/压力/湿度受限随机游走，量程内反射 + clamp。
+5. ✅ `tests/cpp/test_register_map.cpp`、`test_device.cpp`、`test_device_manager.cpp`、`test_device_simulator.cpp`：对齐 §6.1 的 1.1–1.8。**字序用例并入 `test_register_map.cpp`，未单独建 `test_byte_order.cpp`**；共 46 用例（远超 ≥15 的要求）。
+6. ⏳ 新增 `docs/protocol.md`：寄存器映射正式文档（与 design-v1 §2 一致）——是否在 P1 产出待用户确认。
+7. ✅ 本文件阶段看板与变更记录已更新。
+
+P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` 在 `/WX` 下仍零警告 —— **均已满足（46 用例 / 7721 断言，零警告）**。
 
 ---
 
@@ -109,9 +272,9 @@ P1 完成标志：`scripts\run_tests.bat` 全绿且用例数 ≥15，`icp_core` 
 
 | # | 事项 | 状态 |
 |---|---|---|
-| 1 | Git 提交身份目前是占位 `ICP Developer <icp@localhost>`，需改成你自己的 name/email | **待你处理**（不代改） |
+| 1 | Git 提交身份 | **已解决（2026-12-16）**：仓库级配置为 `lulu2622 <2622767192@qq.com>`，P0 四条提交作者已改写为该身份 |
 | 2 | 外层空目录 `D:\chnjiaoronghe-proj\docs` 删除时被进程占用，内容已迁走 | 待清理（无影响） |
-| 3 | 新增设备 UnitID 分配策略（手工指定 vs 自动取最小空闲） | 待定，默认手工指定 + 唯一性校验 |
+| 3 | 新增设备 UnitID 分配策略 | **已落地（2026-12-16，第 3 批）**：默认手动指定，`Device` 构造显式传入 `unitId`（1..247）；预设由工厂固定 1/2/3；显式添加限 4..247，`unitId ≤ 3` 返回 `UnitIdReserved`；重复 UnitID/DeviceID 一律拒绝；`allocateNextUnitId()` 本阶段不实现，留作扩展 |
 | 4 | 是否需要 `register_sample` 历史采样表 | 待定，P7 视进度决定 |
 | 5 | Catch2 在 `-V` 详细模式下会打印 `Unexpected SEH unhandled exception filter on disengage`（v3.5.2 在 Windows 的已知无害提示；默认 ctest 输出不显示） | 保持现状，P8 写入 `known_limits.md` |
 
@@ -123,3 +286,8 @@ P1 完成标志：`scripts\run_tests.bat` 全绿且用例数 ≥15，`icp_core` 
 |---|---|---|
 | 2026-12-15 | design v1.0 | 完成现有代码审查（7 项阻断、16 项重要）；定稿架构、寄存器映射表、异常码、8 周阶段计划与验收清单 |
 | 2026-12-15 | P0 done | 备份并迁移旧工程至 `legacy/`；新建 CMake 多 target 工程；Catch2 v3.5.2 内置；ctest 链路实测通过；Git 首次提交 `021af68` |
+| 2026-12-16 | P1 第 1 批 | 与用户确认实际开发顺序改为 RegisterMap → Device → DeviceManager → DeviceSimulator（理由：Device 组合 RegisterMap，先定接口避免返工）；完成 RegisterMap 头/源/单测三文件，`icp_core` 加入 `src/device/RegisterMap.cpp`；实测 19 用例 / 7403 断言全通过、零警告、UTF-8 无 BOM；提交 `5c92bd5` |
+| 2026-12-16 | P1 第 2 批 | 完成 Device（身份校验、atomic 启用开关、三层同步模型、不可拷贝静态断言）；实测 `[device]` 8 用例 / 112 断言通过，全量 27 用例 / 7515 断言全绿；提交 `3381666` |
+| 2026-12-16 | P1 第 3 批 | 完成 DeviceManager（预设工厂注入 design-v1 §2.4–2.6 默认值、UnitID/DeviceID 唯一性、1..3 保留、值快照、shared_ptr 删除后生命周期语义、单锁只护容器）；`RegisterMap` 补 `writeInputInternal`（设备侧专用，协议侧拒绝语义不变）；实测 `[device-manager]` 11 用例 / 148 断言（含 8 线程 × 10 万次并发）通过，全量 38 用例 / 7670 断言全绿；提交 `40496b7` |
+| 2026-12-16 | P1 第 4 批 | 完成 DeviceSimulator（受限随机游走 + 量程反射、默认 500ms 可配间隔、condition_variable 即时停止、单线程 join 不 detach、start/stop 幂等、停止后可重启、停用设备不刷新）；`RegisterMap` 补 `writeInt16Mirrored`（单锁双区同写）与 `readRawPair`（成对读，供一致性校验）；实测 `[simulator]` 8 用例 / 51 断言、全量 46 用例 / 7721 断言全绿、连续 5 次无 flaky、零警告；提交 `bc0e471` |
+| 2026-12-16 | P1 验收 | 执行任务书第八节 / §6.1 整体验收：目录对应、CMake 源文件齐全、C++17、`icp_core` 无 Windows/Winsock/Qt 头（0 命中）、零警告、46 用例 ≥15 全通过、UTF-8 无 BOM；§6.1 第 1.8 项的异常码 02 映射明确划归 P3。**P1 完成，未进入 P2** |
