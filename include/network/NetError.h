@@ -35,7 +35,8 @@ enum class NetError : std::uint8_t
     InvalidArgument,    ///< 参数非法（空指针、长度溢出等）
     NotRunning,         ///< 服务端/客户端未处于运行态
     AlreadyRunning,     ///< 重复启动
-    SystemError         ///< 其它 Winsock 错误，原始码见 lastSystemError()
+    SystemError,        ///< 其它 Winsock 错误，原始码见 lastSystemError()
+    HandlerContractViolation  ///< 切帧器返回 true 却没有消费缓冲（违反 FrameHandler 契约）
 };
 
 /// 错误码的可读名称（固定字符串，供日志与测试断言使用）。

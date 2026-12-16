@@ -13,9 +13,11 @@
 #include <winsock2.h>
 #include <windows.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "network/SocketHandle.h"
@@ -131,6 +133,66 @@ inline DWORD processHandleCount()
     DWORD count = 0;
     ::GetProcessHandleCount(::GetCurrentProcess(), &count);
     return count;
+}
+
+/// 作为客户端连接 loopback 服务端。失败返回无效句柄。成功时自动设置接收超时。
+inline icp::net::SocketHandle connectTo(std::uint16_t port, int receiveTimeoutMs = 2000)
+{
+    const SOCKET clientSocket = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (clientSocket == INVALID_SOCKET)
+    {
+        return icp::net::SocketHandle{};
+    }
+    icp::net::SocketHandle handle(static_cast<std::uintptr_t>(clientSocket));
+
+    sockaddr_in serverAddress = {};
+    serverAddress.sin_family = AF_INET;
+    serverAddress.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    serverAddress.sin_port = htons(port);
+
+    if (::connect(clientSocket, reinterpret_cast<const sockaddr*>(&serverAddress),
+                  static_cast<int>(sizeof(serverAddress))) != 0)
+    {
+        icp::net::SocketHandle failed;
+        return failed;
+    }
+
+    setReceiveTimeout(clientSocket, receiveTimeoutMs);
+    return handle;
+}
+
+/// 全量发送（小报文测试用）。返回是否全部写出。
+inline bool sendAll(SOCKET socketHandle, const std::vector<std::uint8_t>& data)
+{
+    std::size_t offset = 0;
+    while (offset < data.size())
+    {
+        const int rc = ::send(socketHandle,
+                              reinterpret_cast<const char*>(data.data() + offset),
+                              static_cast<int>(data.size() - offset), 0);
+        if (rc <= 0)
+        {
+            return false;
+        }
+        offset += static_cast<std::size_t>(rc);
+    }
+    return true;
+}
+
+/// 轮询等待谓词成立（测试用，容忍 100ms 的 acceptor 心跳与 reap 延迟）。
+template <typename Predicate>
+inline bool waitFor(Predicate predicate, int timeoutMs = 2000, int stepMs = 5)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        if (predicate())
+        {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(stepMs));
+    }
+    return predicate();
 }
 
 }  // namespace icp::test

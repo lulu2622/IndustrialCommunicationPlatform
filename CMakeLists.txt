@@ -74,6 +74,8 @@ add_library(icp_net STATIC
     src/network/WinsockRuntime.cpp
     src/network/SocketHandle.cpp
     src/network/TcpConnection.cpp
+    src/network/SessionManager.cpp
+    src/network/TcpServer.cpp
 )
 target_include_directories(icp_net PUBLIC ${ICP_INCLUDE_DIR})
 target_link_libraries(icp_net PUBLIC icp_core PRIVATE ws2_32)

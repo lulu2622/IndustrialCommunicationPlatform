@@ -43,6 +43,8 @@ const char* toString(NetError error) noexcept
         return "AlreadyRunning";
     case NetError::SystemError:
         return "SystemError";
+    case NetError::HandlerContractViolation:
+        return "HandlerContractViolation";
     default:
         return "Unknown";
     }

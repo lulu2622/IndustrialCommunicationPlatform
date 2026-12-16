@@ -53,7 +53,9 @@ public:
     /// 原生句柄的数值形式；仅在 icp_net 内部转回 SOCKET 使用。
     std::uintptr_t get() const noexcept { return raw_; }
 
-    /// 中断两个方向的阻塞读写（幂等）；不关闭句柄。用于"停止时叫醒 recv"。
+    /// 中断两个方向的阻塞读写（幂等）；不关闭句柄。
+    /// 注意（B2 实测）：Windows 上 shutdown(SD_BOTH) 不会唤醒**已阻塞**的 recv，
+    /// 会话线程靠 SO_RCVTIMEO 轮询停止标志退出；本方法对阻塞中的 send 有效。
     void shutdownBoth() noexcept;
 
     /// 交出所有权：返回原生句柄并将自身置为无效（此后析构不再关闭它）。

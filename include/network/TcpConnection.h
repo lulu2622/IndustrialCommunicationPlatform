@@ -62,7 +62,9 @@ public:
     NetError send(const std::uint8_t* data, std::size_t size);
     NetError send(const std::vector<std::uint8_t>& data);
 
-    /// 幂等关闭：置 open=false 并 shutdown(SD_BOTH)，让阻塞中的 recv 立即返回。
+    /// 幂等关闭：置 open=false 并 shutdown(SD_BOTH)。
+    /// 注意（B2 实测）：shutdown 不会唤醒已阻塞的 recv，会话线程另靠 SO_RCVTIMEO
+    /// 轮询停止标志退出；本方法主要用于打断阻塞中的 send。
     /// 不关闭句柄（句柄由 SocketHandle 析构关闭一次），也不 join 线程。
     void close() noexcept;
 
