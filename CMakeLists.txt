@@ -64,8 +64,28 @@ target_compile_options(icp_core PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/WX>)
 set_target_properties(icp_core PROPERTIES FOLDER "core")
 
 # =============================================================================
-#  icp_net / icp_db / icp_service / icp_server_console / icp_gui
-#  分别于 P2 / P7 / P4 / P4 / P6 阶段在此处追加，依赖方向严格单向：
+#  icp_net —— 网络层（P2）
+#  设计基线 §1.2：icp_net 依赖 icp_core + ws2_32；依赖方向严格单向。
+#  Winsock 头只允许出现在 src/network/ 的 .cpp 与内部实现里，
+#  include/network/ 下的公共头不含任何 Windows 类型（Qt 共存的前提）。
+# =============================================================================
+add_library(icp_net STATIC
+    src/network/NetError.cpp
+    src/network/WinsockRuntime.cpp
+    src/network/SocketHandle.cpp
+    src/network/TcpConnection.cpp
+)
+target_include_directories(icp_net PUBLIC ${ICP_INCLUDE_DIR})
+target_link_libraries(icp_net PUBLIC icp_core PRIVATE ws2_32)
+# 只影响 icp_net 自身的翻译单元，避免 windows.h 与 winsock2.h 顺序冲突
+target_compile_definitions(icp_net PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+# 用户 2026-12-16 批准：网络层同样 /W4 + /WX（警告必须修代码，不得关警告绕过）
+target_compile_options(icp_net PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/WX>)
+set_target_properties(icp_net PROPERTIES FOLDER "net")
+
+# =============================================================================
+#  icp_db / icp_service / icp_server_console / icp_gui
+#  分别于 P7 / P4 / P4 / P6 阶段在此处追加，依赖方向严格单向：
 #      core <- net <- service -> gui
 #      core <- db  <- service
 # =============================================================================
@@ -92,8 +112,12 @@ if(BUILD_TESTING)
     )
 
     add_executable(tests_cpp ${ICP_TEST_SOURCES})
-    target_link_libraries(tests_cpp PRIVATE icp_core catch2_amalgamated)
+    target_link_libraries(tests_cpp PRIVATE icp_core icp_net catch2_amalgamated)
+    # 测试需要直接造真实 socket 验证收发；与 icp_net 用同一套宏，避免头顺序冲突
+    target_compile_definitions(tests_cpp PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     set_target_properties(tests_cpp PROPERTIES FOLDER "tests")
 
     add_test(NAME core.smoke COMMAND tests_cpp --reporter console --durations yes)
+    # 网络层单独挂 ctest 条目：失败时能直接定位到 [net] 标签
+    add_test(NAME net.core COMMAND tests_cpp "[net]" --reporter console --durations yes)
 endif()
