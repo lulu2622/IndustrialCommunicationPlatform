@@ -241,6 +241,94 @@ TEST_CASE("RegisterMap: int16 负数二进制补码", "[register][p1]")
     REQUIRE_FALSE(result.clamped);
 }
 
+TEST_CASE("RegisterMap: int16 全范围边界编解码", "[register][p1]")
+{
+    // 设计基线 v1.1（§2.2 修订）要求：按二进制补码位模式编解码，
+    // 不得依赖"超范围 uint16_t → int16_t 强制转换"这一实现定义行为。
+    // 本用例把 int16 的极值单独钉死，再做一遍全范围往返扫描。
+    icp::RegisterMap map;
+    icp::WriteResult result;
+
+    SECTION("编码边界：-32768 → 0x8000 / -1 → 0xFFFF / 32767 → 0x7FFF")
+    {
+        REQUIRE(map.writeInt16(icp::RegisterArea::Holding, 10, -32768.0, 1.0, -32768.0, 32767.0, result) ==
+                icp::RegError::Ok);
+        REQUIRE(result.raw == 0x8000);
+        REQUIRE_FALSE(result.clamped);
+        REQUIRE(result.applied == Catch::Approx(-32768.0));
+
+        REQUIRE(map.writeInt16(icp::RegisterArea::Holding, 11, -1.0, 1.0, -32768.0, 32767.0, result) ==
+                icp::RegError::Ok);
+        REQUIRE(result.raw == 0xFFFF);
+        REQUIRE_FALSE(result.clamped);
+
+        REQUIRE(map.writeInt16(icp::RegisterArea::Holding, 12, 32767.0, 1.0, -32768.0, 32767.0, result) ==
+                icp::RegError::Ok);
+        REQUIRE(result.raw == 0x7FFF);
+        REQUIRE_FALSE(result.clamped);
+        REQUIRE(result.applied == Catch::Approx(32767.0));
+    }
+
+    SECTION("解码边界：0x8000 → -32768 / 0xFFFF → -1 / 0x7FFF → 32767")
+    {
+        REQUIRE(map.writeRaw(icp::RegisterArea::Holding, 20, static_cast<std::uint16_t>(0x8000u)) ==
+                icp::RegError::Ok);
+        REQUIRE(map.writeRaw(icp::RegisterArea::Holding, 21, static_cast<std::uint16_t>(0xFFFFu)) ==
+                icp::RegError::Ok);
+        REQUIRE(map.writeRaw(icp::RegisterArea::Holding, 22, static_cast<std::uint16_t>(0x7FFFu)) ==
+                icp::RegError::Ok);
+
+        double value = 0.0;
+        REQUIRE(map.readInt16(icp::RegisterArea::Holding, 20, 1.0, value) == icp::RegError::Ok);
+        REQUIRE(value == Catch::Approx(-32768.0));
+
+        REQUIRE(map.readInt16(icp::RegisterArea::Holding, 21, 1.0, value) == icp::RegError::Ok);
+        REQUIRE(value == Catch::Approx(-1.0));
+
+        REQUIRE(map.readInt16(icp::RegisterArea::Holding, 22, 1.0, value) == icp::RegError::Ok);
+        REQUIRE(value == Catch::Approx(32767.0));
+    }
+
+    SECTION("全范围扫描：-32768..32767 逐个编码再解码，值全部无损")
+    {
+        // 不做 65536 次断言（会让断言计数失去意义），改为累计失败次数，
+        // 失败时由 CAPTURE 给出首个出错的原始值。
+        long long firstBadRaw = 0;
+        int badCount = 0;
+
+        for (int raw = -32768; raw <= 32767; ++raw)
+        {
+            const double expected = static_cast<double>(raw);
+
+            if (map.writeInt16(icp::RegisterArea::Holding, 30, expected, 1.0, -32768.0, 32767.0, result) !=
+                    icp::RegError::Ok ||
+                result.clamped)
+            {
+                if (badCount == 0)
+                {
+                    firstBadRaw = raw;
+                }
+                ++badCount;
+                continue;
+            }
+
+            double readBack = 0.0;
+            if (map.readInt16(icp::RegisterArea::Holding, 30, 1.0, readBack) != icp::RegError::Ok ||
+                readBack != expected)
+            {
+                if (badCount == 0)
+                {
+                    firstBadRaw = raw;
+                }
+                ++badCount;
+            }
+        }
+
+        CAPTURE(badCount, firstBadRaw);
+        REQUIRE(badCount == 0);
+    }
+}
+
 TEST_CASE("RegisterMap: uint16 状态字编码与 clamp", "[register][p1]")
 {
     icp::RegisterMap map;
