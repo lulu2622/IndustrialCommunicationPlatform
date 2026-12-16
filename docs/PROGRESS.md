@@ -38,7 +38,7 @@
 |---|---|---|---|---|---|
 | **P0 环境与基座** | W1 上半 | **已完成** | 2026-12-15 | CMake 多 target 骨架、Git 仓库、Catch2 v3.5.2 内置、ctest 链路 | **通过**（见 P0 验收记录） |
 | P1 设备与寄存器模型 | W1 下半 | **已完成（4/4）** | 2026-12-16 | RegisterMap ✅ Device ✅ DeviceManager ✅ DeviceSimulator ✅ | **通过**（见 P1 整体验收记录、P1 Release 配置验证记录） |
-| P2 TCP 通信 | W2 | 待开始 | — | SocketHandle/WinsockGuard/TcpServer/TcpConnection/SessionManager/TcpClient | — |
+| P2 TCP 通信 | W2 | **进行中（2/4）** | — | B1 NetError/WinsockRuntime/SocketHandle/TcpConnection ✅；B2 FrameHandler/TcpServer/SessionManager ✅；余 SocketHandle 之外的多客户端压测与 TcpClient | 每批实测通过后各自提交 |
 | P3 Modbus 协议 | W3 | 待开始 | — | Mbap/MbapParser/Pdu/PduCodec/Exception/ByteOrder + 单测 | — |
 | P4 服务整合 | W4 | 待开始 | — | ModbusSlaveService/DeviceService/LogService/icp_server_console | — |
 | P5 Python 自动化测试 | W5 | 待开始 | — | pytest ≥25 用例 + run_tests.bat 扩展 | — |
@@ -323,6 +323,59 @@ P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` �
 
 ---
 
+## P2 实际开发顺序与分批进度
+
+依赖方向（设计基线 §1.2）：`icp_core ← icp_net ← (P3 协议层 / P4 服务层)`。`icp_core` 未改动，仍不含任何 Windows / Qt 头。
+
+### B1（已提交 `51fe16a`，4 文件 + 1 测试文件）
+
+| 文件 | 职责 |
+|---|---|
+| `include/network/NetError.h` / `src/network/NetError.cpp` | 错误分类 + `toString` + thread_local `lastSystemError` + `describeSystemError`（内部 `FormatMessageW`） |
+| `include/network/WinsockRuntime.h` / `src/network/WinsockRuntime.cpp` | 进程级 `WSAStartup/WSACleanup` 引用计数 + `WinsockSession` RAII |
+| `include/network/SocketHandle.h` / `src/network/SocketHandle.cpp` | 唯一所有者；`std::uintptr_t` 存原生句柄；全工程**唯一**一处 `closesocket` |
+| `include/network/TcpConnection.h` / `src/network/TcpConnection.cpp` | 移动接管 `SocketHandle`、全量 `send`（自带发送互斥）、幂等 `close`（只 shutdown 不关句柄） |
+
+实测：`[net]` 10 用例 / 186 断言全通过，Debug 与 Release 均零警告。
+
+### B2（本批，4 文件新增 + 5 文件改动）
+
+| 文件 | 职责 |
+|---|---|
+| `include/network/FrameHandler.h` | P2↔P3 切帧接缝：`tryExtractFrame` / `onFrame` / `onConnected` / `onDisconnected` / `maxBufferedBytes`；回调只拿 `TcpConnection&`，禁止保存引用、禁止抛异常、禁止回调内 `stop()` |
+| `include/network/TcpServer.h` / `src/network/TcpServer.cpp` | 门面：bind/listen、acceptor 线程、会话表编排、`start/stop` 生命周期、状态与计数 |
+| `src/network/SessionManager.h` / `src/network/SessionManager.cpp` | 内部实现：槽位表 + 每连接会话线程 + `reapFinished` / `requestStopAll` / `joinAll` |
+| `tests/cpp/test_tcp_server.cpp` | 15 个 TcpServer 用例 |
+| `tests/cpp/net_test_support.h` | 新增 `connectTo` / `sendAll` / `waitFor` 三个测试工具 |
+| `CMakeLists.txt` | `icp_net` 增加 `SessionManager.cpp`、`TcpServer.cpp` |
+| `include/network/TcpServer.h` | 补 `#include "network/NetError.h"`（原缺，导致头文件无法独立编译）+ 新增 `recvWait` 配置字段 |
+| `include/network/SocketHandle.h`、`TcpConnection.h` | **仅注释修正**：`shutdown` 不能唤醒已阻塞的 recv（见「B2 实测发现」） |
+
+生命周期状态机：`Idle → Running → Stopping → Idle`；`start()` 非阻塞返回（bind/listen + 起线程后立即返回），重复 `start()` 返回 `AlreadyRunning` 且不动已有监听；`stop()` 幂等，固定顺序：置停标志 → join acceptor → 关监听句柄 → `requestStopAll`（置标志 + shutdown，不 join）→ `joinAll` → 回 Idle。全部锁纪律：`lifecycleMutex_` 只串行化编排，`stateMutex_` 只护短状态读写，`SessionManager::mutex_` 只护槽位表，join/shutdown/handler 调用一律在锁外，**无一处 detach**。
+
+### B2 实测数据（2026-12-16，本机）
+
+| 范围 | 用例 | 断言 |
+|---|---|---|
+| `[server]`（B2 新增） | 16 | 206 |
+| `[net]`（B1+B2） | 26 | 392 |
+| 全量 `tests_cpp` | 73 | 8134 |
+
+- Debug：`cmake --preset vs2022` → `cmake --build --preset debug` **零警告**（`icp_net` 在 `/W4 /WX` 下）→ `ctest --preset debug` **2/2 通过（7.67 s）**；全量直跑 **73 用例 / 8134 断言全通过**，连续多轮重跑无 flaky。
+- Release：`cmake --build --preset release` **零警告** → `ctest --preset release` **2/2 通过（7.29 s）**，全量直跑同样 **73 用例 / 8134 断言全通过**。
+- 覆盖的边界：重复 start / 重复 stop / Idle 下 stop / 停止后再启动、`maxConnections` 拒绝新连接、客户端断开后槽位回收、空闲客户端下 stop 耗时、缓冲恰好填满上限、超上限即 `BufferOverflow`、切帧器返回 true 却不消费（`HandlerContractViolation`）、`onFrame` 抛异常只杀该连接、小 `recvChunk` 聚合大帧、5 客户端并发不串包、**10 轮 start/stop 往返后进程句柄数不超过基线 +8 且累计计数正确（线程与 Socket 无泄漏）**。
+
+### B2 实测发现（两处真问题，均已修在代码里而非放宽测试）
+
+1. **Windows 上 `shutdown(SD_BOTH)` 与 `SO_RCVTIMEO` 都不能唤醒已阻塞的 `recv`**（本机 `setsockopt` 返回 0、100 ms 超时设定成功，但 `recv` 仍不返回）。最初"停止时靠 shutdown 叫醒会话线程"的设计因此会让 `stop()` 永久卡在 `joinAll()`。改为会话线程用 `select + recvWait(100 ms)` 先等可读、超时即回循环顶部重查 `stopRequested`；`stop()` 才能在有空闲客户端时也稳定在数十毫秒内完成。`TcpServerConfig` 因此新增 `recvWait`（默认 100 ms，配置校验 1 ms–60 s）。
+2. **`reapFinished` 用 `std::remove_if` + `make_move_iterator` 收槽位时，出现 acceptor 线程卡死**（Debug 版实测：`reap locked size=2` 之后不再有任何进展，`stop()` 卡在 `join acceptor`）。改为手工遍历 + `push_back` + `erase(iterator)` 后复现消失，多轮连跑稳定。根因未进一步定位，已记入遗留问题 #9。
+
+同时修正了两处**注释与实际行为不符**的地方（`SocketHandle::shutdownBoth`、`TcpConnection::close` 原写"让阻塞中的 recv 立即返回"），避免后续维护照着错注释改代码。
+
+P2 剩余：B3（TcpClient）、B4（多客户端压测/关闭竞态与句柄泄漏专项审查）。P3 Modbus 仍未开始。
+
+---
+
 ## 待确认 / 遗留问题
 
 | # | 事项 | 状态 |
@@ -335,6 +388,7 @@ P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` �
 | 6 | **clamp 时的 WARN 日志**：基线 §2.2 要求"超出物理范围则 clamp 并记 WARN"；P1 无日志设施 | **延后到 P4 接入 `LogService`**（用户 2026-12-16 决定）。P1 期间以 `WriteResult{clamped, requested, applied}` 表达截断并可被测试断言；**基线中的 WARN 要求保留不删** |
 | 7 | **Holding 0「当前值」默认值**：基线 §2.4–2.6 表格只给了上/下限默认，未列当前值 | **暂不修改基线**（用户 2026-12-16 决定）。25.0℃ / 1.250MPa / 60.0%RH 继续作为 `PresetProfile` 的初始值并保留对应测试；来源为 **P1 任务书**，`docs/protocol.md` 不将其写入寄存器映射规范 |
 | 8 | **P1 此前只验证了 Debug 配置**，Release 从未运行 | **已解决（2026-12-16）**：Release 编译 + 测试全绿，47 用例 / 7742 断言与 Debug 逐项一致、零警告。附带发现 `CMakePresets.json` 只有 `release` build preset、**没有 `release` test preset**，已按用户批准补上该 test preset（`chore(cmake): add release test preset`），现 `ctest --preset release` 可直接使用 |
+| 9 | **`reapFinished` 早期实现（`std::remove_if` + `make_move_iterator`）在 Debug 下卡死 acceptor 线程**；改为手工遍历 + `push_back`/`erase` 后消失 | **待深入定位根因**（B2 记档）。当前实现已稳定通过 Debug 连跑 3 次与 Release 全套；B4 关闭竞态专项时需再复查该路径，并考虑用压力用例（高频短连接）复现原写法，确认不是被掩盖的真实竞态 |
 
 ---
 
@@ -353,3 +407,5 @@ P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` �
 | 2026-12-16 | 基线 v1.1 | 经用户批准修改 `design-v1.md` §2.2 的 int16 一行：改为"按二进制补码位模式编解码、禁止依赖超范围 uint16→int16 强转"的语义描述，并在文末新增「附：修订记录」；其余章节逐字未动。补 `int16 全范围边界编解码` 单测（极值 + -32768..32767 逐个往返）；实测 `[register]` 19 用例 / 7427 断言，全量 47 用例 / 7742 断言，ctest 1/1 通过、零警告。`protocol.md` 的编码规则与核对表同步更新；clamp WARN 日志延后 P4、Holding 0 默认值不改基线，均记入遗留问题 |
 | 2026-12-16 | 测试预设补齐 | 经用户批准在 `CMakePresets.json` 的 `testPresets` 新增 `release`（`configurePreset: vs2022`、`configuration: Release`、`outputOnFailure: true`），`debug` 预设与所有 build/configure 预设**未改动**。`cmake --list-presets` / `=build` / `=test` 均正确列出；`ctest --preset release` 1/1 通过（1.37 s）、`ctest --preset debug` 回归 1/1 通过（1.70 s）、Release 直跑 47 用例 / 7742 断言全通过。提交 `chore(cmake): add release test preset` |
 | 2026-12-16 | P1 Release 验证 + P1 收尾 | 按用户指令在进入 P2 前补做 Release 验证：确认预设现状（1 个多配置 configure preset `vs2022`、build `debug`/`release`、test 仅 `debug`，**无 release test preset**，未擅自新增）；`cmake --preset vs2022` → `cmake --build --preset release --clean-first` 全量重编 **零警告** → `ctest -C Release` **1/1 通过（1.45 s）**，Release 直跑 **47 用例 / 7742 断言全通过**，六组标签断言数与 Debug 逐项一致，无失败项；未改动任何核心逻辑与测试。**P1 正式标记完成，未进入 P2**。本文件新增「P1 Release 配置验证」小节、CMake/CTest 命令口径、遗留 #8 |
+| 2026-12-16 | P2 第 1 批（B1） | 完成 `NetError` / `WinsockRuntime`（引用计数 + `WinsockSession`）/ `SocketHandle`（`std::uintptr_t` + 唯一一处 `closesocket`）/ `TcpConnection`（移动接管句柄、全量 send、幂等 close）；`icp_net` target 建立并接 `/W4 /WX`；`[net]` 10 用例 / 186 断言通过，Debug/Release 均可用；提交 `51fe16a` |
+| 2026-12-16 | P2 第 2 批（B2） | 完成 `FrameHandler` 接缝 + `TcpServer`（select + 100ms 轮询 acceptor、`Idle→Running→Stopping→Idle` 状态机、固定顺序 stop）+ `SessionManager`（槽位表、每连接会话线程、`reapFinished`/`requestStopAll`/`joinAll` 三段式停止）；新增 15 个 TcpServer 用例（另加 1 个 10 轮 start/stop 句柄泄漏专项，共 16 个）；实测 `[server]` 16 用例 / 206 断言、`[net]` 26 用例 / 392 断言、全量 73 用例 / 8134 断言，Debug 与 Release 双双全绿、零警告。期间定位并修掉两处真问题：①Windows 上 `shutdown`/`SO_RCVTIMEO` 不能唤醒阻塞 recv → 会话线程改 `select + recvWait` 轮询（`TcpServerConfig` 新增 `recvWait`）；②`reapFinished` 用 `remove_if + move_iterator` 收槽位导致 acceptor 卡死 → 改手工遍历（根因未定位，记遗留 #9）。未开始 TcpClient 与 Modbus |
