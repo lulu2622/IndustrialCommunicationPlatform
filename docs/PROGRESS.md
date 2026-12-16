@@ -342,10 +342,10 @@ P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` �
 
 | 文件 | 职责 |
 |---|---|
-| `include/network/FrameHandler.h` | P2↔P3 切帧接缝：`tryExtractFrame` / `onFrame` / `onConnected` / `onDisconnected` / `maxBufferedBytes`；回调只拿 `TcpConnection&`，禁止保存引用、禁止抛异常、禁止回调内 `stop()` |
+| `include/network/FrameHandler.h` | P2↔P3 切帧接缝（以仓库实际接口为准）：<br>`bool tryExtractFrame(std::vector<std::uint8_t>& buffer, std::vector<std::uint8_t>& frame)`<br>`void onFrame(TcpConnection& connection, const std::vector<std::uint8_t>& frame)`<br>`void onConnected(TcpConnection& connection)`<br>`void onDisconnected(TcpConnection& connection, NetError reason)`<br>`std::size_t maxBufferedBytes() const`<br>回调只拿 `TcpConnection&`，禁止保存引用、禁止抛异常、禁止回调内 `stop()` |
 | `include/network/TcpServer.h` / `src/network/TcpServer.cpp` | 门面：bind/listen、acceptor 线程、会话表编排、`start/stop` 生命周期、状态与计数 |
 | `src/network/SessionManager.h` / `src/network/SessionManager.cpp` | 内部实现：槽位表 + 每连接会话线程 + `reapFinished` / `requestStopAll` / `joinAll` |
-| `tests/cpp/test_tcp_server.cpp` | 15 个 TcpServer 用例 |
+| `tests/cpp/test_tcp_server.cpp` | 16 个 TcpServer 用例（B2 提交时）；审核修复后 18 个 |
 | `tests/cpp/net_test_support.h` | 新增 `connectTo` / `sendAll` / `waitFor` 三个测试工具 |
 | `CMakeLists.txt` | `icp_net` 增加 `SessionManager.cpp`、`TcpServer.cpp` |
 | `include/network/TcpServer.h` | 补 `#include "network/NetError.h"`（原缺，导致头文件无法独立编译）+ 新增 `recvWait` 配置字段 |
@@ -371,6 +371,13 @@ P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` �
 2. **`reapFinished` 用 `std::remove_if` + `make_move_iterator` 收槽位时，出现 acceptor 线程卡死**（Debug 版实测：`reap locked size=2` 之后不再有任何进展，`stop()` 卡在 `join acceptor`）。改为手工遍历 + `push_back` + `erase(iterator)` 后复现消失，多轮连跑稳定。根因未进一步定位，已记入遗留问题 #9。
 
 同时修正了两处**注释与实际行为不符**的地方（`SocketHandle::shutdownBoth`、`TcpConnection::close` 原写"让阻塞中的 recv 立即返回"），避免后续维护照着错注释改代码。
+
+### B2 审核修复（用户 review 后，2026-12-16）
+
+1. **`maxFramesPerRecv` 达到上限后剩余完整帧滞留**。旧实现切满配额就 `break` 回外层 `select`，客户端不再发数据时缓冲区里的完整帧永久不被处理。修法：外层循环顶部新增 `framesPending` 分支——配额用完只置标志，**下一轮不进 select，先把缓冲区里的帧继续切完**（每轮仍受 `maxFramesPerRecv` 限制，不会长时间占线程）；配额判断也从"取帧之后"前移到"取帧之前"，避免取了帧却不处理。
+2. **`maxBufferedBytes()` 异常未捕获**。改为 `resolveMaxBuffered()` 统一封装（会话开始处、每次 recv 之后、pending 分支内都走它），捕获即记 Error 日志 + `reason = SystemError` + 关闭该连接；整个 `runSession` 主体再加一层 `catch (...)` 兜底（与 `onDisconnected`/`close` 分开），保证异常永不逃出会话线程（逃逸会 `std::terminate`）。
+3. 新增用例：`达到 maxFramesPerRecv 上限后剩余完整帧仍会处理`（配额 2、一次发 6 帧、客户端静默，断言 2 s 内切完 6 帧且回声完整）、`maxBufferedBytes 抛异常只关闭当前连接`（断言该连接 `SystemError` + Error 日志 + 服务端仍 `Running`，随后新连接收发正常）。**回归有效性已实测**：临时回退为旧行为后该用例失败（`8 == 24`，只处理了 2 帧），修复后通过。
+4. 修复后实测：`[server]` 18 用例 / 224 断言；全量 **75 用例 / 8152 断言**（原 73 用例全部回归通过）；Debug `ctest --preset debug` 2/2（8.69 s）、Release `ctest --preset release` 2/2（7.97 s），两配置编译均零警告。
 
 P2 剩余：B3（TcpClient）、B4（多客户端压测/关闭竞态与句柄泄漏专项审查）。P3 Modbus 仍未开始。
 
@@ -409,3 +416,4 @@ P2 剩余：B3（TcpClient）、B4（多客户端压测/关闭竞态与句柄泄
 | 2026-12-16 | P1 Release 验证 + P1 收尾 | 按用户指令在进入 P2 前补做 Release 验证：确认预设现状（1 个多配置 configure preset `vs2022`、build `debug`/`release`、test 仅 `debug`，**无 release test preset**，未擅自新增）；`cmake --preset vs2022` → `cmake --build --preset release --clean-first` 全量重编 **零警告** → `ctest -C Release` **1/1 通过（1.45 s）**，Release 直跑 **47 用例 / 7742 断言全通过**，六组标签断言数与 Debug 逐项一致，无失败项；未改动任何核心逻辑与测试。**P1 正式标记完成，未进入 P2**。本文件新增「P1 Release 配置验证」小节、CMake/CTest 命令口径、遗留 #8 |
 | 2026-12-16 | P2 第 1 批（B1） | 完成 `NetError` / `WinsockRuntime`（引用计数 + `WinsockSession`）/ `SocketHandle`（`std::uintptr_t` + 唯一一处 `closesocket`）/ `TcpConnection`（移动接管句柄、全量 send、幂等 close）；`icp_net` target 建立并接 `/W4 /WX`；`[net]` 10 用例 / 186 断言通过，Debug/Release 均可用；提交 `51fe16a` |
 | 2026-12-16 | P2 第 2 批（B2） | 完成 `FrameHandler` 接缝 + `TcpServer`（select + 100ms 轮询 acceptor、`Idle→Running→Stopping→Idle` 状态机、固定顺序 stop）+ `SessionManager`（槽位表、每连接会话线程、`reapFinished`/`requestStopAll`/`joinAll` 三段式停止）；新增 15 个 TcpServer 用例（另加 1 个 10 轮 start/stop 句柄泄漏专项，共 16 个）；实测 `[server]` 16 用例 / 206 断言、`[net]` 26 用例 / 392 断言、全量 73 用例 / 8134 断言，Debug 与 Release 双双全绿、零警告。期间定位并修掉两处真问题：①Windows 上 `shutdown`/`SO_RCVTIMEO` 不能唤醒阻塞 recv → 会话线程改 `select + recvWait` 轮询（`TcpServerConfig` 新增 `recvWait`）；②`reapFinished` 用 `remove_if + move_iterator` 收槽位导致 acceptor 卡死 → 改手工遍历（根因未定位，记遗留 #9）。未开始 TcpClient 与 Modbus |
+| 2026-12-16 | P2 审核修复（B2） | 按用户 review 修复两项：①`maxFramesPerRecv` 达上限后剩余完整帧滞留——外层循环新增 `framesPending`，下一轮先切帧再等新数据（每轮仍受配额限制），配额判断前移到取帧之前；②`maxBufferedBytes()` 异常未捕获——统一走 `resolveMaxBuffered()`（会话开始、每次 recv 后、pending 分支均保护），整个 `runSession` 主体加 `catch (...)` 兜底，异常绝不逃出会话线程。新增 2 用例（配额 2 发 6 帧静默客户端；`maxBufferedBytes` 抛异常只杀该连接），并实测"回退旧行为即失败（8 == 24）"。实测 `[server]` 18/224、`[net]` 28/410、全量 **75 用例 / 8152 断言** Debug 与 Release 双双全绿，`ctest --preset debug` 8.69 s、`ctest --preset release` 7.97 s，零警告 |
