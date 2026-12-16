@@ -11,7 +11,7 @@
 | 项 | 值 |
 |---|---|
 | 项目名 | 工业设备多协议通信仿真与自动化测试平台（ICP） |
-| 当前阶段 | **P1 已完成（2026-12-16，4/4 批次全绿 + §6.1 验收通过）**，P2 待启动 |
+| 当前阶段 | **P1 已完成（2026-12-16，4/4 批次全绿 + §6.1 验收通过 + Debug/Release 双配置验证通过）**，P2 待启动 |
 | 设计基线版本 | **v1.1（2026-12-16 修订）**；v1.0 于 2026-12-15 定稿 |
 | 工程根 | `D:\chnjiaoronghe-proj\IndustrialCommunicationPlatform` |
 | 备份 | `D:\chnjiaoronghe-proj\backup-20261215`（58 个文件，SHA256 全量校验通过） |
@@ -37,7 +37,7 @@
 | 阶段 | 周 | 状态 | 完成 | 交付物 | 验收结论 |
 |---|---|---|---|---|---|
 | **P0 环境与基座** | W1 上半 | **已完成** | 2026-12-15 | CMake 多 target 骨架、Git 仓库、Catch2 v3.5.2 内置、ctest 链路 | **通过**（见 P0 验收记录） |
-| P1 设备与寄存器模型 | W1 下半 | **已完成（4/4）** | 2026-12-16 | RegisterMap ✅ Device ✅ DeviceManager ✅ DeviceSimulator ✅ | **通过**（见 P1 整体验收记录） |
+| P1 设备与寄存器模型 | W1 下半 | **已完成（4/4）** | 2026-12-16 | RegisterMap ✅ Device ✅ DeviceManager ✅ DeviceSimulator ✅ | **通过**（见 P1 整体验收记录、P1 Release 配置验证记录） |
 | P2 TCP 通信 | W2 | 待开始 | — | SocketHandle/WinsockGuard/TcpServer/TcpConnection/SessionManager/TcpClient | — |
 | P3 Modbus 协议 | W3 | 待开始 | — | Mbap/MbapParser/Pdu/PduCodec/Exception/ByteOrder + 单测 | — |
 | P4 服务整合 | W4 | 待开始 | — | ModbusSlaveService/DeviceService/LogService/icp_server_console | — |
@@ -275,6 +275,35 @@
 | 新增单测 | `test_register_map.cpp` 增加 `RegisterMap: int16 全范围边界编解码`（3 个 SECTION）：编码边界 `-32768→0x8000`、`-1→0xFFFF`、`32767→0x7FFF`；解码边界 `0x8000/0xFFFF/0x7FFF`；以及 **-32768..32767 全范围 65536 个值逐个编码再解码无损**（按失败计数断言，避免 65536 次断言淹没统计） |
 | 实测 | `[register]` 19 用例 / 7427 断言；全量 **47 用例 / 7742 断言**；ctest 1/1 通过（2.06 s）；零警告 |
 
+### P1 Release 配置验证（2026-12-16）
+
+进入 P2 前的补充验证。**未修改任何 P1 核心逻辑与测试代码**，仅执行构建与测试。
+
+| 项 | 内容 |
+|---|---|
+| 预设现状 | `CMakePresets.json`（version 3）只有 1 个 configure preset `vs2022`（VS2022 多配置生成器，一份配置同时服务 Debug/Release）；build preset 有 `debug`、`release` 两个；**test preset 只有 `debug` 一个，没有 `release`** |
+| 处理方式 | 不新增/不编造 preset 名称。configure 仍用 `vs2022`；编译用既有的 `release` build preset；测试用 CTest 自带的 `-C Release` 选择配置（非 preset，属现有 CMake 能力） |
+| configure | `cmake --preset vs2022` → 成功（Windows SDK 10.0.26100.0，生成到 `build/vs2022`） |
+| build | `cmake --build --preset release` → 成功；追加 `--clean-first` 全量重编 9 个源文件，`icp_core`、`catch2_amalgamated`、`tests_cpp` 全部生成，**警告/错误行数 = 0**（`icp_core` 在 `/WX` 下通过） |
+| ctest | `ctest --test-dir build/vs2022 -C Release --output-on-failure` → **1/1 通过**，`100% tests passed, 0 tests failed out of 1`，Total 1.45 s |
+| 用例统计 | Release 直跑 `build\vs2022\bin\Release\tests_cpp.exe`：**47 用例 / 7742 断言全部通过**，与 Debug 完全一致 |
+| 分标签对照 | `[register]` 19/7427、`[device]` 8/112、`[device-manager]` 11/148、`[simulator]` 8/51、`[float]` 5/7025、`[concurrency]` 3/9 —— 六组断言数与 Debug 逐项相同 |
+| 失败项 | 无 |
+| 已知无害提示 | Release 直跑时 Catch2 会输出 `Unexpected SEH unhandled exception filter on disengage`（规格 §1.2 记录的 v3.5.2 Windows 已知提示，不影响退出码与结果，ctest 默认不显示） |
+| 结论 | **Debug 与 Release 双配置一致全绿**，P1 正式标记完成 |
+
+**当前 CMake / CTest 命令口径（后续阶段沿用）**
+
+```powershell
+$cmake = 'E:\APP\VS2022\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+$ctest = 'E:\APP\VS2022\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\ctest.exe'
+cd D:\chnjiaoronghe-proj\IndustrialCommunicationPlatform
+& $cmake --preset vs2022                 # 唯一的 configure preset，Debug/Release 共用
+& $cmake --build --preset debug          # 或 --preset release
+& $ctest --preset debug                  # Debug 有 test preset
+& $ctest --test-dir build/vs2022 -C Release --output-on-failure   # Release 无 test preset，用 -C
+```
+
 ---
 
 ## P1 任务清单（已全部完成，留档）
@@ -287,7 +316,7 @@
 6. ✅ 新增 `docs/protocol.md`：寄存器映射正式文档（2026-12-16 完成，内容与 design-v1 §2.4–2.6 逐字一致，见「P1 文档收尾记录」）。
 7. ✅ 本文件阶段看板与变更记录已更新。
 
-P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` 在 `/WX` 下仍零警告 —— **均已满足（46 用例 / 7721 断言，零警告）**。
+P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` 在 `/WX` 下仍零警告 —— **均已满足（47 用例 / 7742 断言，零警告）**；并且 Release 配置已单独验证一致全绿（见「P1 Release 配置验证」）。
 
 ---
 
@@ -302,6 +331,7 @@ P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` �
 | 5 | Catch2 在 `-V` 详细模式下会打印 `Unexpected SEH unhandled exception filter on disengage`（v3.5.2 在 Windows 的已知无害提示；默认 ctest 输出不显示） | 保持现状，P8 写入 `known_limits.md` |
 | 6 | **clamp 时的 WARN 日志**：基线 §2.2 要求"超出物理范围则 clamp 并记 WARN"；P1 无日志设施 | **延后到 P4 接入 `LogService`**（用户 2026-12-16 决定）。P1 期间以 `WriteResult{clamped, requested, applied}` 表达截断并可被测试断言；**基线中的 WARN 要求保留不删** |
 | 7 | **Holding 0「当前值」默认值**：基线 §2.4–2.6 表格只给了上/下限默认，未列当前值 | **暂不修改基线**（用户 2026-12-16 决定）。25.0℃ / 1.250MPa / 60.0%RH 继续作为 `PresetProfile` 的初始值并保留对应测试；来源为 **P1 任务书**，`docs/protocol.md` 不将其写入寄存器映射规范 |
+| 8 | **P1 此前只验证了 Debug 配置**，Release 从未运行 | **已解决（2026-12-16）**：Release 编译 + `ctest -C Release` 全绿，47 用例 / 7742 断言与 Debug 逐项一致、零警告。附带发现：`CMakePresets.json` 只有 `release` build preset，**没有 `release` test preset**，当前用 `ctest -C Release` 代替；是否补一个 test preset 待用户决定，未擅自添加 |
 
 ---
 
@@ -318,3 +348,4 @@ P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` �
 | 2026-12-16 | P1 验收 | 执行任务书第八节 / §6.1 整体验收：目录对应、CMake 源文件齐全、C++17、`icp_core` 无 Windows/Winsock/Qt 头（0 命中）、零警告、46 用例 ≥15 全通过、UTF-8 无 BOM；§6.1 第 1.8 项的异常码 02 映射明确划归 P3。**P1 完成，未进入 P2** |
 | 2026-12-16 | P1 文档收尾 | 新增 `docs/protocol.md`（寄存器映射正式文档）：严格依 §2.1–2.6 整理，机械比对 21 行 × 9 列共 189 个单元格与基线逐字一致；显示地址与 0-based offset 单列成节；异常码标注归 P3 映射；未改动 `design-v1.md`。`PROGRESS.md` 同步记录 |
 | 2026-12-16 | 基线 v1.1 | 经用户批准修改 `design-v1.md` §2.2 的 int16 一行：改为"按二进制补码位模式编解码、禁止依赖超范围 uint16→int16 强转"的语义描述，并在文末新增「附：修订记录」；其余章节逐字未动。补 `int16 全范围边界编解码` 单测（极值 + -32768..32767 逐个往返）；实测 `[register]` 19 用例 / 7427 断言，全量 47 用例 / 7742 断言，ctest 1/1 通过、零警告。`protocol.md` 的编码规则与核对表同步更新；clamp WARN 日志延后 P4、Holding 0 默认值不改基线，均记入遗留问题 |
+| 2026-12-16 | P1 Release 验证 + P1 收尾 | 按用户指令在进入 P2 前补做 Release 验证：确认预设现状（1 个多配置 configure preset `vs2022`、build `debug`/`release`、test 仅 `debug`，**无 release test preset**，未擅自新增）；`cmake --preset vs2022` → `cmake --build --preset release --clean-first` 全量重编 **零警告** → `ctest -C Release` **1/1 通过（1.45 s）**，Release 直跑 **47 用例 / 7742 断言全通过**，六组标签断言数与 Debug 逐项一致，无失败项；未改动任何核心逻辑与测试。**P1 正式标记完成，未进入 P2**。本文件新增「P1 Release 配置验证」小节、CMake/CTest 命令口径、遗留 #8 |
