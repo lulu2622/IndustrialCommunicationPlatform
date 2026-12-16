@@ -247,10 +247,22 @@
 
 **结论：P1 四模块全部交付、实测全绿、§6.1 八项在 P1 范围内全部满足。按用户指令到此为止，未进入 P2。**
 
-**P1 收尾待办（需用户确认后执行，未擅自进行）**
+**P1 收尾待办**
 
-1. `docs/protocol.md`（寄存器映射正式文档）是否在 P1 阶段产出，仍待确认；若产出，内容以 design-v1 §2.4–2.6 为准。
-2. 本文件与相关文档的更新作为**最后单独一条提交**（不 squash、不混入代码提交）。
+1. ✅ `docs/protocol.md` 已于 2026-12-16 产出（用户确认放在 P1 收尾阶段完成），内容严格照抄 §2.4–2.6，见下方「P1 文档收尾记录」。
+2. 本文件与 `protocol.md` 的更新作为**单独一条文档提交**（不 squash、不混入代码提交）。
+
+### P1 文档收尾记录（docs/protocol.md，2026-12-16）
+
+| 项 | 内容 |
+|---|---|
+| 文件 | `docs/protocol.md`（9602 字节，UTF-8 无 BOM） |
+| 依据 | `design-v1.md` §2.1–2.6 原文；三台设备「当前值」默认值另取 P1 任务书（基线 §2.4–2.6 表格只给了上/下限默认，未列 Holding 0 当前值） |
+| 结构 | 地址语义（显示地址 vs 0-based offset，含换算示例）→ 区域语义 → 编码规则 → 表容量与越界 → 三台设备寄存器表 → 新增设备 → 异常码（P3 映射）→ 样例报文 → 一致性核对记录 |
+| 一致性核验 | 脚本机械比对 21 个寄存器行 × 9 列（区域、报文 offset、显示地址、名称、类型、缩放、单位、物理范围、可写）= **189 个单元格与基线逐字相同，0 差异** |
+| 默认值核验 | 与 `PresetProfile` 及第 3 批实测原始字一致：温度 250/800/-100/1/`0x41C8`,`0x0000`；压力 1250/8000/0/1/`0x3FA0`,`0x0000`；湿度 600/900/300/1/`0x4270`,`0x0000`；Input0 分别 250/1250/600 |
+| 边界 | **未新增寄存器、未扩展协议功能、未修改 design-v1.md 任何参数**；异常码 01/02/03/04 明确标注由 P3 映射，P1 只返回 `RegError` 与 `WriteResult` |
+| 文档中标注、未擅自修改的 3 处（待用户裁决，见对话记录） | ① 基线 §2.2 的 int16 编码写法与实现细节不同（语义等价）；② 基线要求 clamp 时"记 WARN"，P1 尚无日志设施；③ Holding 0 当前值默认不在基线表格内，取自任务书 |
 
 ---
 
@@ -261,7 +273,7 @@
 3. ✅ `include/device/DeviceManager.h` / `src/device/DeviceManager.cpp`（第 3 批）：`std::map<int, shared_ptr<Device>>` + 单锁保护容器 + `findByUnitId`/`findByDeviceId`/`getAllDevicesSnapshot`/`getDeviceCount` + 预设设备工厂（默认值注入）。
 4. ✅ `include/device/DeviceSimulator.h` / `src/device/DeviceSimulator.cpp`（第 4 批）：温度/压力/湿度受限随机游走，量程内反射 + clamp。
 5. ✅ `tests/cpp/test_register_map.cpp`、`test_device.cpp`、`test_device_manager.cpp`、`test_device_simulator.cpp`：对齐 §6.1 的 1.1–1.8。**字序用例并入 `test_register_map.cpp`，未单独建 `test_byte_order.cpp`**；共 46 用例（远超 ≥15 的要求）。
-6. ⏳ 新增 `docs/protocol.md`：寄存器映射正式文档（与 design-v1 §2 一致）——是否在 P1 产出待用户确认。
+6. ✅ 新增 `docs/protocol.md`：寄存器映射正式文档（2026-12-16 完成，内容与 design-v1 §2.4–2.6 逐字一致，见「P1 文档收尾记录」）。
 7. ✅ 本文件阶段看板与变更记录已更新。
 
 P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` 在 `/WX` 下仍零警告 —— **均已满足（46 用例 / 7721 断言，零警告）**。
@@ -291,3 +303,4 @@ P1 完成标志：`ctest --preset debug` 全绿且用例数 ≥15，`icp_core` �
 | 2026-12-16 | P1 第 3 批 | 完成 DeviceManager（预设工厂注入 design-v1 §2.4–2.6 默认值、UnitID/DeviceID 唯一性、1..3 保留、值快照、shared_ptr 删除后生命周期语义、单锁只护容器）；`RegisterMap` 补 `writeInputInternal`（设备侧专用，协议侧拒绝语义不变）；实测 `[device-manager]` 11 用例 / 148 断言（含 8 线程 × 10 万次并发）通过，全量 38 用例 / 7670 断言全绿；提交 `40496b7` |
 | 2026-12-16 | P1 第 4 批 | 完成 DeviceSimulator（受限随机游走 + 量程反射、默认 500ms 可配间隔、condition_variable 即时停止、单线程 join 不 detach、start/stop 幂等、停止后可重启、停用设备不刷新）；`RegisterMap` 补 `writeInt16Mirrored`（单锁双区同写）与 `readRawPair`（成对读，供一致性校验）；实测 `[simulator]` 8 用例 / 51 断言、全量 46 用例 / 7721 断言全绿、连续 5 次无 flaky、零警告；提交 `bc0e471` |
 | 2026-12-16 | P1 验收 | 执行任务书第八节 / §6.1 整体验收：目录对应、CMake 源文件齐全、C++17、`icp_core` 无 Windows/Winsock/Qt 头（0 命中）、零警告、46 用例 ≥15 全通过、UTF-8 无 BOM；§6.1 第 1.8 项的异常码 02 映射明确划归 P3。**P1 完成，未进入 P2** |
+| 2026-12-16 | P1 文档收尾 | 新增 `docs/protocol.md`（寄存器映射正式文档）：严格依 §2.1–2.6 整理，机械比对 21 行 × 9 列共 189 个单元格与基线逐字一致；显示地址与 0-based offset 单列成节；异常码标注归 P3 映射；未改动 `design-v1.md`。`PROGRESS.md` 同步记录 |
