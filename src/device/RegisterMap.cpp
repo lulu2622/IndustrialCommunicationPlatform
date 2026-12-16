@@ -173,6 +173,18 @@ RegError RegisterMap::writeRaw(RegisterArea area,
     return RegError::Ok;
 }
 
+RegError RegisterMap::writeInputInternal(std::size_t offset, std::uint16_t value) noexcept
+{
+    if (offset >= kRegisterCount)
+    {
+        return RegError::OutOfBounds;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    input_[offset] = value;
+    return RegError::Ok;
+}
+
 // -----------------------------------------------------------------------------
 //  语义层：int16
 // -----------------------------------------------------------------------------

@@ -55,6 +55,7 @@ add_library(icp_core STATIC
     src/Version.cpp
     src/device/RegisterMap.cpp
     src/device/Device.cpp
+    src/device/DeviceManager.cpp
 )
 target_include_directories(icp_core PUBLIC ${ICP_INCLUDE_DIR})
 # 设计基线：仅 icp_core 开启「警告即错误」

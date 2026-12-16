@@ -134,6 +134,22 @@ TEST_CASE("RegisterMap: Input 区可读但禁止写入", "[register][p1]")
         REQUIRE(map.readRaw(icp::RegisterArea::Input, 0, value) == icp::RegError::Ok);
         REQUIRE(value == 0);
     }
+
+    SECTION("设备侧内部接口可写 Input，协议侧入口仍然拒绝")
+    {
+        REQUIRE(map.writeInputInternal(0, 0x00FA) == icp::RegError::Ok);
+
+        std::uint16_t value = 0;
+        REQUIRE(map.readRaw(icp::RegisterArea::Input, 0, value) == icp::RegError::Ok);
+        REQUIRE(value == 0x00FA);
+
+        // 同一个位置换协议侧入口写，必须仍然被拒绝、内容不变
+        REQUIRE(map.writeRaw(icp::RegisterArea::Input, 0, 0x0000) == icp::RegError::ReadOnlyArea);
+        REQUIRE(map.readRaw(icp::RegisterArea::Input, 0, value) == icp::RegError::Ok);
+        REQUIRE(value == 0x00FA);
+
+        REQUIRE(map.writeInputInternal(64, 1) == icp::RegError::OutOfBounds);
+    }
 }
 
 TEST_CASE("RegisterMap: 偏移越界被拒绝", "[register][p1]")

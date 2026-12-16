@@ -113,6 +113,14 @@ public:
     /// 写单个原始寄存器。Input 区返回 ReadOnlyArea 且不修改内容。
     RegError writeRaw(RegisterArea area, std::size_t offset, std::uint16_t value) noexcept;
 
+    /// 【设备侧专用】写 Input 区原始寄存器。
+    /// 用途仅限两处：DeviceManager 初始化预设设备的采值镜像、DeviceSimulator
+    /// 刷新采值镜像。**协议层绝不能调用**：Modbus 客户端对 Input 的写请求必须
+    /// 走 writeRaw 并拿到 ReadOnlyArea（映射异常码 02）。
+    /// 单独开这个口子而不是让 writeRaw 对 Input 放行，是为了让"协议不可写"
+    /// 这条规则在类型层面就只有一个入口可被违反，便于代码审查。
+    RegError writeInputInternal(std::size_t offset, std::uint16_t value) noexcept;
+
     // -------------------------------------------------------------------------
     //  语义层：缩放、补码、IEEE-754、字序
     // -------------------------------------------------------------------------
