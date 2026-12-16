@@ -45,6 +45,45 @@ std::uint16_t toRaw(std::int16_t value) noexcept
     return static_cast<std::uint16_t>(static_cast<std::int32_t>(value) + 0x10000);
 }
 
+/// int16 编码结果：既要位模式，也要"是否被 clamp"的痕迹。
+struct Int16Encoding
+{
+    std::uint16_t word;
+    long long raw;
+    bool clamped;
+};
+
+/// 物理值 → int16 原始字。writeInt16 与 writeInt16Mirrored 共用同一套编码，
+/// 保证"单写"和"双区同写"两条路径不可能产生不同的位模式。
+Int16Encoding encodeInt16(double value, double scale, double minValue, double maxValue)
+{
+    // 第一步：物理值 clamp 到设备量程。
+    const double target = std::clamp(value, minValue, maxValue);
+    bool clamped = (target != value);
+
+    // 第二步：换算成原始值。不用"超出 int16 就让它溢出"的办法，
+    // 而是先在 double 域判断边界，再决定 llround 还是取边界值。
+    const double scaled = target * scale;
+    long long raw = 0;
+    if (scaled < static_cast<double>(kInt16RawMin))
+    {
+        raw = kInt16RawMin;
+        clamped = true;
+    }
+    else if (scaled > static_cast<double>(kInt16RawMax))
+    {
+        raw = kInt16RawMax;
+        clamped = true;
+    }
+    else
+    {
+        raw = std::llround(scaled);
+    }
+
+    const std::int16_t signedRaw = static_cast<std::int16_t>(raw);
+    return Int16Encoding{toRaw(signedRaw), raw, clamped};
+}
+
 /// 编译期守住"float 恰好 32 位"这个 memcpy 的前提。
 static_assert(sizeof(float) == sizeof(std::uint32_t), "IEEE-754 float32 必须是 4 字节");
 
@@ -232,42 +271,72 @@ RegError RegisterMap::writeInt16(RegisterArea area,
         return RegError::ReadOnlyArea;
     }
 
-    // 第一步：物理值 clamp 到设备量程。
-    const double target = std::clamp(value, minValue, maxValue);
-    bool clamped = (target != value);
-
-    // 第二步：换算成原始值。此处不用"超出 int16 就让它溢出"的办法，
-    // 而是先在 double 域判断边界，再决定 llround 还是取边界值。
-    const double scaled = target * scale;
-    long long raw = 0;
-    if (scaled < static_cast<double>(kInt16RawMin))
-    {
-        raw = kInt16RawMin;
-        clamped = true;
-    }
-    else if (scaled > static_cast<double>(kInt16RawMax))
-    {
-        raw = kInt16RawMax;
-        clamped = true;
-    }
-    else
-    {
-        raw = std::llround(scaled);
-    }
-
-    const std::int16_t signedRaw = static_cast<std::int16_t>(raw);
-    const std::uint16_t word = toRaw(signedRaw);
+    const Int16Encoding encoded = encodeInt16(value, scale, minValue, maxValue);
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        writeRawUnlocked(area, offset, word);
+        writeRawUnlocked(area, offset, encoded.word);
     }
 
     result.error = RegError::Ok;
-    result.raw = word;
-    result.clamped = clamped;
+    result.raw = encoded.word;
+    result.clamped = encoded.clamped;
     result.requested = value;
-    result.applied = static_cast<double>(raw) / scale;
+    result.applied = static_cast<double>(encoded.raw) / scale;
+    return RegError::Ok;
+}
+
+RegError RegisterMap::writeInt16Mirrored(std::size_t holdingOffset,
+                                         std::size_t inputOffset,
+                                         double value,
+                                         double scale,
+                                         double minValue,
+                                         double maxValue,
+                                         WriteResult& result) noexcept
+{
+    result = WriteResult{};
+
+    if (scale <= 0.0 || minValue > maxValue || !std::isfinite(value))
+    {
+        return RegError::InvalidArgument;
+    }
+    if (holdingOffset >= kRegisterCount || inputOffset >= kRegisterCount)
+    {
+        return RegError::OutOfBounds;
+    }
+
+    const Int16Encoding encoded = encodeInt16(value, scale, minValue, maxValue);
+
+    {
+        // 两个区域在同一个临界区内写完：不存在"主值已变、镜像还是旧值"的时间窗。
+        std::lock_guard<std::mutex> lock(mutex_);
+        holding_[holdingOffset] = encoded.word;
+        input_[inputOffset] = encoded.word;
+    }
+
+    result.error = RegError::Ok;
+    result.raw = encoded.word;
+    result.clamped = encoded.clamped;
+    result.requested = value;
+    result.applied = static_cast<double>(encoded.raw) / scale;
+    return RegError::Ok;
+}
+
+RegError RegisterMap::readRawPair(std::size_t holdingOffset,
+                                  std::size_t inputOffset,
+                                  std::uint16_t& holdingValue,
+                                  std::uint16_t& inputValue) const noexcept
+{
+    if (holdingOffset >= kRegisterCount || inputOffset >= kRegisterCount)
+    {
+        return RegError::OutOfBounds;
+    }
+
+    // 两次读必须在同一个临界区内完成，否则中间夹入一次模拟器写入，
+    // 得到的是"旧主值 + 新镜像"这种物理上不可能成立的组合。
+    std::lock_guard<std::mutex> lock(mutex_);
+    holdingValue = holding_[holdingOffset];
+    inputValue = input_[inputOffset];
     return RegError::Ok;
 }
 

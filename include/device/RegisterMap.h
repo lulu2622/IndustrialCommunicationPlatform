@@ -140,6 +140,27 @@ public:
                         double maxValue,
                         WriteResult& result) noexcept;
 
+    /// 【设备侧专用】一次写入 Holding 与 Input 的同一物理量（DeviceSimulator 用）。
+    /// 字面值与编码规则同 writeInt16，但两个写操作在**同一次加锁**内完成，
+    /// 因此读方要么看到"两处都是旧值"，要么看到"两处都是新值"，
+    /// 不会出现 Holding 已更新、镜像还是上一轮的情况。
+    RegError writeInt16Mirrored(std::size_t holdingOffset,
+                                std::size_t inputOffset,
+                                double value,
+                                double scale,
+                                double minValue,
+                                double maxValue,
+                                WriteResult& result) noexcept;
+
+    /// 【设备侧 / 校验专用】一次加锁读出 Holding 与 Input 指定偏移的原值。
+    /// 为什么需要它：readRaw 每次都独立加锁，两次调用之间可能夹入一次模拟器写入；
+    /// 即便写入本身是原子的，两次独立读得到的组合也无法证明"镜像是否一致"。
+    /// 任何需要"两区必须相等"的断言/自检，都应该走本接口。
+    RegError readRawPair(std::size_t holdingOffset,
+                         std::size_t inputOffset,
+                         std::uint16_t& holdingValue,
+                         std::uint16_t& inputValue) const noexcept;
+
     /// 读 uint16 原值（用于运行状态等状态字，不做补码解释）。
     RegError readUInt16(RegisterArea area, std::size_t offset, std::uint16_t& out) const noexcept;
 
